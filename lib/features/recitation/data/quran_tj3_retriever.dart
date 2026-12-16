@@ -284,14 +284,19 @@ class _Tj3Index {
       _ayahOrder['${ayah.surah}:${ayah.ayah}'] = i;
     }
 
-    for (var i = 0; i < ayat.length; i++) {
-      _addSequence([i]);
-
-      if (i + 1 < ayat.length &&
-          ayat[i].surah == ayat[i + 1].surah &&
-          ayat[i + 1].ayah == ayat[i].ayah + 1) {
-        _addSequence([i, i + 1]);
+    // Build one searchable sequence per surah. This allows a recognized
+    // phoneme window to span any number of consecutive ayat without ever
+    // joining the end of one surah to the beginning of another.
+    var start = 0;
+    while (start < ayat.length) {
+      var end = start + 1;
+      while (end < ayat.length && ayat[end].surah == ayat[start].surah) {
+        end++;
       }
+      _addSequence(
+        List<int>.generate(end - start, (offset) => start + offset),
+      );
+      start = end;
     }
   }
 
@@ -396,8 +401,11 @@ class _Tj3Index {
     if (currentOrder == null || cursorOrder == null) return false;
 
     final distance = currentOrder - cursorOrder;
-    if (distance < 0 || distance > 1) return false;
+    if (distance < 0) return false;
 
+    // The match may finish several ayat after the cursor when the audio
+    // window spans them. Its start is still constrained separately to the
+    // current or immediately following ayah by _isCandidateStartNearCursor.
     if (distance == 0) return currentWord > cursorWord;
     return true;
   }
