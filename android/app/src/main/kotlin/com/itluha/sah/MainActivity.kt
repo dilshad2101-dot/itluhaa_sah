@@ -12,6 +12,7 @@ import ai.quranlab.tajweedformer.TajweedModel
 import ai.quranlab.tajweedformer.TajweedSession
 import ai.quranlab.tajweedformer.TajweedSessionOptions
 import android.os.Bundle
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -40,6 +41,11 @@ private object QuranLabClientHolder {
 }
 
 class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
     // HUSARY_STORAGE_BRIDGE_V1
     private val husaryFolderRequestCode = 7341
     private var husaryFolderResult: MethodChannel.Result? = null
