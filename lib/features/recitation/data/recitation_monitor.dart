@@ -185,8 +185,19 @@ class RecitationMonitor {
     if ((_metrics['tokens'] ?? 0) == 0) {
       return 'وصلت المقاطع دون رموز صوتية؛ افحص خرج النموذج.';
     }
+    final convertedWords = _metrics['convertedPhonemeWords'] ?? 0;
+    final tj3Attempts = _metrics['tj3Attempts'] ?? 0;
+    final tj3Matches = _metrics['tj3Matches'] ?? 0;
+    if ((_metrics['arabicWords'] ?? 0) == 0 && convertedWords > 0) {
+      if (tj3Attempts > 0 && tj3Matches == 0) {
+        return 'خرج المحرك فونيمات وتم تحويلها إلى $convertedWords مجموعة؛ '
+            'لكن مرجع TJ3 لم يثبت موضعاً قرآنياً. افحص طول النافذة وتفرد المرشح ونقطة البداية.';
+      }
+      return 'خرج المحرك فونيمات وتم تحويلها إلى $convertedWords مجموعة؛ '
+          'هذا المسار لا يعتمد على نص عربي من المحرك، بل ينتظر مطابقة TJ3.';
+    }
     if ((_metrics['arabicWords'] ?? 0) == 0) {
-      return 'وصلت الرموز الصوتية، لكن لم يحدث تحويل إلى كلمات عربية.';
+      return 'وصلت الرموز الصوتية دون كلمات عربية من المحرك أو مجموعات فونيمات محولة.';
     }
     return 'وصلت بيانات صوتية؛ افحص مرحلة المطابقة مع QVP.';
   }
