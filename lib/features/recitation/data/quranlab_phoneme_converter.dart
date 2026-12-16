@@ -104,16 +104,38 @@ class QuranLabPhonemeConverter {
 
   QuranLabPhonemeConversion convertWordGroups(List<dynamic> rawWords) {
     final flattened = <dynamic>[];
+    final malformedTokens = <String>{};
+
     for (final rawWord in rawWords) {
-      if (rawWord is! Map) continue;
+      if (rawWord is! Map) {
+        malformedTokens.add('<invalid-word-group>');
+        continue;
+      }
+
       final ids = rawWord["tokenIds"];
-      if (ids is! List) continue;
+      if (ids is! List) {
+        malformedTokens.add('<missing-tokenIds>');
+        continue;
+      }
+      if (ids.isEmpty) {
+        malformedTokens.add('<empty-tokenIds>');
+        continue;
+      }
+
       for (final rawId in ids) {
-        if (rawId is! num) continue;
+        if (rawId is! num || !rawId.isFinite || rawId != rawId.toInt()) {
+          malformedTokens.add('<invalid-token-id>');
+          continue;
+        }
+
         final id = rawId.toInt();
         if (id == 0) continue;
-        flattened.add({"id": id, "name": _tokenNames[id] ?? "<unknown:>"});
+        flattened.add({
+          "id": id,
+          "name": _tokenNames[id] ?? "<unknown:$id>",
+        });
       }
+
       flattened.add({
         "id": 1,
         "name": "|",
@@ -123,7 +145,19 @@ class QuranLabPhonemeConverter {
         "confidence": rawWord["confidence"],
       });
     }
-    return convert(flattened);
+
+    final converted = convert(flattened);
+    if (malformedTokens.isEmpty) return converted;
+
+    return QuranLabPhonemeConversion(
+      words: converted.words,
+      unknownTokens: List.unmodifiable({
+        ...converted.unknownTokens,
+        ...malformedTokens,
+      }),
+      tokenCount: converted.tokenCount,
+      rawPhonemeText: converted.rawPhonemeText,
+    );
   }
 
   static const Map<String, String> _candidateVowels = {
