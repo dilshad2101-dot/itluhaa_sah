@@ -829,7 +829,7 @@ class MushafScreenState extends State<MushafScreen> {
     }
 
     final ordered = _orderedSearchWords!;
-    for (final rawToken in recognizedText.split(RegExp(r'\\s+'))) {
+    for (final rawToken in recognizedText.split(RegExp(r'\s+'))) {
       final token = QuranPhraseSearch.normalize(rawToken);
       if (token.isEmpty) continue;
 
