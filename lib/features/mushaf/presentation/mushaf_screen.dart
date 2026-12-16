@@ -1315,12 +1315,9 @@ class MushafScreenState extends State<MushafScreen> {
   }
 
   void _enqueueTj3Match(dynamic pipelineResult, int generation) {
+    // اسمح للمطابقة الفونيمية بتأسيس المؤشر عند عدم وجود نقطة بداية.
+    // في هذه الحالة يطلب مدير المسار مرشحاً فريداً من نافذة كافية الطول.
     final cursorAtArrival = _lastRecitationWordKey;
-    if (cursorAtArrival == null) {
-      _monitor.recordMetric('tj3SkippedWithoutAnchor', 1);
-      _monitor.recordEvent('tj3_skipped_without_anchor');
-      return;
-    }
     if (!mounted ||
         !_acceptQuranLabChunks ||
         generation != _recitationGeneration) {
@@ -1379,7 +1376,7 @@ class MushafScreenState extends State<MushafScreen> {
   Future<void> _matchAndApplyTj3(
     dynamic pipelineResult,
     int generation, {
-    required String afterWordKey,
+    required String? afterWordKey,
   }) async {
     try {
       final tj3Watch = _monitor.startStage('tj3_match');
@@ -2370,7 +2367,7 @@ class _PendingTj3Match {
 
   final int generation;
   final dynamic pipelineResult;
-  final String afterWordKey;
+  final String? afterWordKey;
 }
 
 class _QuranSearchWord {
