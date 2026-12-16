@@ -12,6 +12,8 @@ class RecitationMonitor {
   final Map<String, int> _pipelineCounts = {};
   final Map<String, String> _pipelineFiles = {};
   final Map<String, String> _pipelineStatuses = {};
+  final Map<int, _RecitationTrace> _traces = {};
+  int _nextTraceId = 0;
 
   int? _lastEventUs;
   int _maxEventGapMs = 0;
@@ -33,6 +35,8 @@ class RecitationMonitor {
     _pipelineCounts.clear();
     _pipelineFiles.clear();
     _pipelineStatuses.clear();
+    _traces.clear();
+    _nextTraceId = 0;
     _maxEventGapMs = 0;
     _eventGaps = 0;
     _lastEventUs = null;
@@ -123,6 +127,42 @@ class RecitationMonitor {
     _pipelineCounts.update(stage, (value) => value + 1, ifAbsent: () => 1);
     _pipelineFiles[stage] = file;
     _pipelineStatuses[stage] = status;
+  }
+
+  int beginTrace({String source = 'audio_chunk'}) {
+    if (!_running) return -1;
+    final id = ++_nextTraceId;
+    _traces[id] = _RecitationTrace(id: id, source: source, startedMs: _clock.elapsedMilliseconds);
+    while (_traces.length > 30) {
+      _traces.remove(_traces.keys.first);
+    }
+    recordEvent('trace_started', details: 'trace=$id source=$source');
+    return id;
+  }
+
+  void recordTraceStage(int traceId, {required String stage, required String status, String details = ''}) {
+    if (!_running || traceId < 0) return;
+    final trace = _traces[traceId];
+    if (trace == null || trace.finished) return;
+    trace.stages[stage] = status;
+    trace.lastStage = stage;
+    trace.updatedMs = _clock.elapsedMilliseconds;
+    if (details.trim().isNotEmpty) trace.details = _shorten(details.trim(), 180);
+    recordEvent('trace_stage', details: 'trace=$traceId stage=$stage status=$status');
+  }
+
+  void finishTrace(int traceId, {required bool reachedCursor, String reason = ''}) {
+    if (!_running || traceId < 0) return;
+    final trace = _traces[traceId];
+    if (trace == null || trace.finished) return;
+    trace.finished = true;
+    trace.reachedCursor = reachedCursor;
+    trace.reason = _shorten(reason.trim(), 180);
+    trace.updatedMs = _clock.elapsedMilliseconds;
+    trace.lastStage = reachedCursor ? 'cursor' : (trace.lastStage ?? 'unknown');
+    trace.stages['cursor'] = reachedCursor ? 'وصل المؤشر' : 'لم يصل المؤشر';
+    recordEvent(reachedCursor ? 'trace_cursor_reached' : 'trace_stopped',
+      details: 'trace=$traceId reason=${reason}');
   }
 
   void recordMetric(String name, int value) {
@@ -238,6 +278,25 @@ class RecitationMonitor {
       'الذي ينتقل بينها هو بيانات التلاوة بالتتابع.',
     );
 
+    buffer.writeln('\\nتتبع رحلة المقاطع الصوتية (آخر 30 مقطعاً):');
+    if (_traces.isEmpty) {
+      buffer.writeln('لا توجد مقاطع متتبعة في هذه الجلسة.');
+    } else {
+      for (final trace in _traces.values) {
+        final elapsed = trace.updatedMs - trace.startedMs;
+        final result = trace.finished
+            ? (trace.reachedCursor == true ? 'وصل إلى المؤشر' : 'توقف قبل المؤشر')
+            : 'قيد المعالجة';
+        buffer.writeln('#${trace.id} | المصدر: ${trace.source} | الحالة: $result | المرحلة: ${trace.lastStage ?? 'لم تبدأ'} | الزمن: ${elapsed}ms');
+        if (trace.stages.isNotEmpty) {
+          buffer.writeln('  المراحل: ${trace.stages.entries.map((e) => '${e.key}=${e.value}').join(' ← ')}');
+        }
+        if (trace.reason.isNotEmpty || trace.details.isNotEmpty) {
+          buffer.writeln('  التفاصيل: ${trace.reason.isNotEmpty ? trace.reason : trace.details}');
+        }
+      }
+    }
+
     if (_metrics.isNotEmpty) {
       buffer.writeln('\nقياسات الصوت والتحويل:');
       for (final entry in _metrics.entries) {
@@ -286,4 +345,20 @@ class RecitationMonitor {
 
     return buffer.toString();
   }
+}
+
+class _RecitationTrace {
+  _RecitationTrace({required this.id, required this.source, required this.startedMs})
+      : updatedMs = startedMs;
+
+  final int id;
+  final String source;
+  final int startedMs;
+  final Map<String, String> stages = {};
+  int updatedMs;
+  String? lastStage;
+  String details = '';
+  String reason = '';
+  bool finished = false;
+  bool? reachedCursor;
 }
