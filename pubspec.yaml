@@ -1,0 +1,38 @@
+name: itluhaa_sah
+description: "A new Flutter project."
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.10.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  qvp_flutter: ^0.8.0
+  sherpa_onnx: ^2.0.3
+  flutter_onnxruntime: ^1.9.1
+  record: ^6.2.1
+  path_provider: ^2.1.6
+  just_audio: ^0.10.6
+  file_picker: ^13.4.1
+  dio: ^5.11.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - data/qvp/runtime/
+    - assets/recitation/quran_phonemes/
+    - assets/recitation/quran_phonemes/quran_lab_tj3/
+    - assets/recitation/zipformer/
+    - assets/recitation/tilawi/
+
+dependency_overrides:
+  path_provider_android: 2.2.23
