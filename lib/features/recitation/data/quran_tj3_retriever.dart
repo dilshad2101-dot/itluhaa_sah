@@ -165,7 +165,11 @@ class QuranTj3Retriever {
     }
   }
 
-  Future<QuranTj3Match?> match(List<int> rawIds, {String? afterWordKey}) {
+  Future<QuranTj3Match?> match(
+    List<int> rawIds, {
+    String? afterWordKey,
+    bool requireUnique = false,
+  }) {
     if (_disposed) {
       return Future.error(StateError('TJ3 retriever is disposed'));
     }
@@ -173,7 +177,7 @@ class QuranTj3Retriever {
     final id = ++_nextId;
     final completer = Completer<QuranTj3Match?>();
     _pending[id] = completer;
-    _commands.send([id, rawIds, afterWordKey]);
+    _commands.send([id, rawIds, afterWordKey, requireUnique]);
     return completer.future;
   }
 
@@ -208,9 +212,14 @@ void _tj3Worker(List<dynamic> args) {
       final id = message[0] as int;
       final ids = (message[1] as List).cast<int>();
       final afterWordKey = message.length > 2 ? message[2] as String? : null;
+      final requireUnique = message.length > 3 && message[3] == true;
 
       try {
-        final result = index.match(ids, afterWordKey: afterWordKey);
+        final result = index.match(
+          ids,
+          afterWordKey: afterWordKey,
+          requireUnique: requireUnique,
+        );
         reply.send(['result', id, result?._toMap()]);
       } catch (error) {
         reply.send(['matchError', id, error.toString()]);
@@ -410,9 +419,13 @@ class _Tj3Index {
     return true;
   }
 
-  QuranTj3Match? match(List<int> rawIds, {String? afterWordKey}) {
+  QuranTj3Match? match(
+    List<int> rawIds, {
+    String? afterWordKey,
+    bool requireUnique = false,
+  }) {
     final input = rawIds.where((id) => id > 1).toList(growable: false);
-    if (input.length < 3) return null;
+    if (input.length < 3 || (requireUnique && input.length < 12)) return null;
 
     final votes = <String, int>{};
     final positions = <String, (int, int)>{};
@@ -531,6 +544,9 @@ class _Tj3Index {
       }
     }
 
+    // قبل تثبيت نقطة البداية لا نختار أسبق نتيجة عند التعادل؛ ننتظر
+    // نافذة أطول حتى يكون موضع البداية مدعوماً بمرشح فريد.
+    if (requireUnique && bestCandidates.length != 1) return null;
     return selectTj3TieBreakCandidate(bestCandidates);
   }
 
