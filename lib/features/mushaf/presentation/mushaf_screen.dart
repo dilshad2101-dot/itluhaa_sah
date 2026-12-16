@@ -1321,6 +1321,7 @@ class MushafScreenState extends State<MushafScreen> {
     if (!mounted ||
         !_acceptQuranLabChunks ||
         generation != _recitationGeneration) {
+      _monitor.finishTrace(traceId, reachedCursor: false, reason: 'تم رفض المقطع قبل إدخاله للطابور');
       return;
     }
 
@@ -1351,6 +1352,7 @@ class MushafScreenState extends State<MushafScreen> {
 
         if (!_acceptQuranLabChunks || generation != _recitationGeneration) {
           _monitor.recordMetric('tj3QueueSkipped', 1);
+          _monitor.finishTrace(pendingEntry.traceId, reachedCursor: false, reason: 'تغيرت جلسة التلاوة قبل معالجة الطابور');
           continue;
         }
 
@@ -1438,7 +1440,10 @@ class MushafScreenState extends State<MushafScreen> {
 
       _indexFuture ??= _buildSearchIndex();
       await _indexFuture!;
-      if (!mounted || generation != _recitationGeneration) return;
+      if (!mounted || generation != _recitationGeneration) {
+        _monitor.finishTrace(traceId, reachedCursor: false, reason: 'تغيرت الجلسة أثناء بناء فهرس QVP');
+        return;
+      }
 
       final ordered = _orderedSearchWords!;
       final indexByKey = _searchIndexByKey!;
@@ -1464,6 +1469,7 @@ class MushafScreenState extends State<MushafScreen> {
       final cursorKeyBeforePageLoad = _lastRecitationWordKey;
       final cursorIndex = indexByKey[cursorKeyBeforePageLoad];
       if (cursorIndex != null && targetIndex <= cursorIndex) {
+        _monitor.finishTrace(traceId, reachedCursor: false, reason: 'تطابق مكرر أو أقدم من المؤشر الحالي');
         _addRecitationDiagnostic(
           'تجاهل تطابق TJ3 المكرر أو الأقدم: ${result.wordKey}',
         );
@@ -1473,11 +1479,17 @@ class MushafScreenState extends State<MushafScreen> {
       _monitor.recordTraceStage(traceId, stage: 'QVP', status: 'تم تحديد موضع الكلمة: ${result.wordKey}');
       final selected = ordered[targetIndex];
       final parts = result.wordKey.split(':');
-      if (parts.length != 3) return;
+      if (parts.length != 3) {
+        _monitor.finishTrace(traceId, reachedCursor: false, reason: 'صيغة مفتاح QVP غير صحيحة');
+        return;
+      }
 
       final surah = int.tryParse(parts[0]);
       final ayah = int.tryParse(parts[1]);
-      if (surah == null || ayah == null) return;
+      if (surah == null || ayah == null) {
+        _monitor.finishTrace(traceId, reachedCursor: false, reason: 'تعذر تحليل رقم السورة أو الآية من المفتاح');
+        return;
+      }
 
       final loaded = await _loadPage(selected.page);
       debugPrint(
@@ -1487,6 +1499,7 @@ class MushafScreenState extends State<MushafScreen> {
           !mounted ||
           _page == null ||
           generation != _recitationGeneration) {
+        _monitor.finishTrace(traceId, reachedCursor: false, reason: 'فشل تحميل صفحة QVP أو تغيرت الجلسة');
         return;
       }
 
@@ -1495,6 +1508,7 @@ class MushafScreenState extends State<MushafScreen> {
       final previousCursorKey = _lastRecitationWordKey;
       final latestCursorIndex = indexByKey[previousCursorKey];
       if (latestCursorIndex != null && targetIndex <= latestCursorIndex) {
+        _monitor.finishTrace(traceId, reachedCursor: false, reason: 'أصبحت نتيجة TJ3 أقدم أثناء تحميل الصفحة');
         _addRecitationDiagnostic(
           'تجاهل نتيجة TJ3 أصبحت أقدم أثناء تحميل الصفحة: ${result.wordKey}',
         );
@@ -1519,7 +1533,10 @@ class MushafScreenState extends State<MushafScreen> {
         "[YELLOW-TRACE] yellow highlight created key=${result.wordKey} handle=$wordHandle",
       );
 
-      if (!mounted || generation != _recitationGeneration) return;
+      if (!mounted || generation != _recitationGeneration) {
+        _monitor.finishTrace(traceId, reachedCursor: false, reason: 'تغيرت الجلسة قبل تحديث المؤشر');
+        return;
+      }
 
       setState(() {
         _recitationAyahHighlightHandle = ayahHandle;
