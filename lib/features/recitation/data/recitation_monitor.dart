@@ -153,11 +153,14 @@ class RecitationMonitor {
   }
 
   String _diagnosis() {
-    if (_counts.containsKey('quranlab_error') || _counts.containsKey('error')) {
-      return 'تعطل في استقبال أو تشغيل QuranLab؛ راجع تفاصيل الخطأ.';
-    }
-    if (_counts.containsKey('timeout')) {
+    final hasTimeoutEvent = _counts.keys.any(
+      (type) => type.toLowerCase().contains('timeout'),
+    );
+    if (hasTimeoutEvent) {
       return 'انتهت مهلة الجلسة؛ افحص وصول الصوت وحالة الاستماع.';
+    }
+    if (_errors.isNotEmpty) {
+      return 'حدث خطأ في استقبال الصوت أو تشغيل محرك التلاوة؛ راجع تفاصيل آخر الأخطاء.';
     }
     if ((_metrics['chunks'] ?? 0) == 0) {
       return 'لم يصل أي مقطع صوتي إلى معالج الأحداث.';
