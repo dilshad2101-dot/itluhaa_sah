@@ -497,8 +497,7 @@ class MushafScreenState extends State<MushafScreen> {
     words.sort(_compareSearchWords);
     _orderedSearchWords = List<_QuranSearchWord>.unmodifiable(words);
     _searchIndexByKey = {
-      for (var i = 0; i < words.length; i++) words[i].key: i,
-    };
+      for (var i = 0; i < words.length; i++) words[i].key: i,    };
 
     _phraseSearch = QuranPhraseSearch(
       words.map(
@@ -997,8 +996,7 @@ class MushafScreenState extends State<MushafScreen> {
 
               if (phraseTokens.length != matchCount) continue;
 
-              final phrase = phraseTokens.join();
-              final matches = _phraseSearch!.searchExact(phrase);
+              final phrase = phraseTokens.join();              final matches = _phraseSearch!.searchExact(phrase);
 
               for (final match in matches) {
                 final firstIndex = indexByKey[match.highlightKey];
@@ -1332,10 +1330,14 @@ class MushafScreenState extends State<MushafScreen> {
           continue;
         }
 
+        // Resolve the cursor when this queued chunk is processed, not when
+        // it arrived. Earlier queued chunks may already have advanced it.
+        final cursorAtProcessing =
+            _lastRecitationWordKey ?? pendingEntry.afterWordKey;
         await _matchAndApplyTj3(
           pendingEntry.pipelineResult,
           generation,
-          afterWordKey: pendingEntry.afterWordKey,
+          afterWordKey: cursorAtProcessing,
         );
         _monitor.recordMetric('tj3QueueProcessed', 1);
       }
@@ -1497,8 +1499,7 @@ class MushafScreenState extends State<MushafScreen> {
       final currentSignatures = eventWordList.map((word) {
         return '${word['index']}:'
             '${word['text']}:'
-            '${(word['tokenIds'] as List?)?.join(',') ?? ''}';
-      }).toList();
+            '${(word['tokenIds'] as List?)?.join(',') ?? ''}';      }).toList();
 
       final previousSet = _quranLabPreviousWordSignatures.toSet();
       final repeatedCount = currentSignatures
@@ -1997,8 +1998,7 @@ class MushafScreenState extends State<MushafScreen> {
                   const Icon(Icons.monitor_heart_outlined),
                   const SizedBox(width: 8),
                   const Text('تشخيص التسميع'),
-                  const Spacer(),
-                  IconButton(
+                  const Spacer(),                  IconButton(
                     tooltip: 'نسخ سجل التشخيص',
                     onPressed: _copyRecitationDiagnostics,
                     icon: const Icon(Icons.copy),
