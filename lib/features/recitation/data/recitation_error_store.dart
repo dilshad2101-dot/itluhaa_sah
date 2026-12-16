@@ -98,20 +98,30 @@ class RecitationErrorStore {
       if (!await file.exists()) return [];
 
       final content = await file.readAsString();
-      if (content.trim().isEmpty) return [];
+      if (content.trim().isEmpty) {
+        throw const FormatException(
+          'ملف سجل أخطاء التلاوة موجود لكنه فارغ؛ أُوقف التحميل لمنع الكتابة فوق بيانات محتملة.',
+        );
+      }
 
       final decoded = jsonDecode(content);
-      if (decoded is! List) return [];
+      if (decoded is! List) {
+        throw const FormatException(
+          'تنسيق ملف سجل أخطاء التلاوة غير صالح؛ لم يتم تحميل سجل فارغ.',
+        );
+      }
 
-      return decoded
-          .whereType<Map>()
-          .map(
-            (item) => RecitationError.fromJson(Map<String, dynamic>.from(item)),
-          )
-          .toList()
+      final errors = decoded.map((item) {
+        if (item is! Map) {
+          throw const FormatException(
+            'يوجد سجل غير صالح داخل ملف أخطاء التلاوة.',
+          );
+        }
+        return RecitationError.fromJson(Map<String, dynamic>.from(item));
+      }).toList()
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    } catch (_) {
-      return [];
+
+      return errors;
     }
   }
 
@@ -124,10 +134,8 @@ class RecitationErrorStore {
       flush: true,
     );
 
-    if (await file.exists()) {
-      await file.delete();
-    }
-
+    // Rename داخل المجلد نفسه يستبدل الملف ذرياً على Android/Linux.
+    // لا نحذف الملف الأصلي مسبقاً حتى لا نفقده إذا فشل الاستبدال.
     await temporary.rename(file.path);
   }
 
