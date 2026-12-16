@@ -83,7 +83,7 @@ class QuranPhonemePipelineManager {
     final found = await retriever.match(
       ids,
       afterWordKey: afterWordKey,
-      requireUnique: afterWordKey == null,
+      requireUnique: false,
     );
 
     return QuranPhonemePipelineResult(
