@@ -1390,6 +1390,18 @@ class MushafScreenState extends State<MushafScreen> {
         _monitor.finishStage('tj3_match', tj3Watch);
       }
       final result = matched.tj3Match;
+      _monitor.recordPipelineStep(
+        stage: 'إدارة المطابقة',
+        file: 'lib/features/recitation/data/quran_phoneme_pipeline_manager.dart',
+        status: matched.status,
+      );
+      _monitor.recordPipelineStep(
+        stage: 'البحث في مرجع TJ3',
+        file: 'lib/features/recitation/data/quran_tj3_retriever.dart',
+        status: result == null
+            ? 'لم يُعثر على تطابق فريد لهذه النافذة'
+            : 'تم العثور على ${result.wordKey}',
+      );
       debugPrint(
         "[YELLOW-TRACE] result=${result?.wordKey ?? 'null'} status=${matched.status} mounted=$mounted generation=$generation current=$_recitationGeneration accept=$_acceptQuranLabChunks",
       );
@@ -1416,6 +1428,11 @@ class MushafScreenState extends State<MushafScreen> {
       );
 
       if (targetIndex == null) {
+        _monitor.recordPipelineStep(
+          stage: 'ربط مفتاح TJ3 بفهرس المصحف',
+          file: 'lib/features/mushaf/presentation/mushaf_screen.dart',
+          status: 'المفتاح غير موجود في فهرس QVP: ${result.wordKey}',
+        );
         _addRecitationDiagnostic(
           'مفتاح TJ3 غير موجود في فهرس QVP: ${result.wordKey}',
         );
@@ -1487,6 +1504,11 @@ class MushafScreenState extends State<MushafScreen> {
         _lastRecitationWordKey = result.wordKey;
         _pendingRecitationText = null;
       });
+      _monitor.recordPipelineStep(
+        stage: 'تطبيق المؤشر الأصفر على كلمة المصحف',
+        file: 'lib/features/mushaf/presentation/mushaf_screen.dart',
+        status: 'تم تظليل ${result.wordKey} في QVP',
+      );
 
       _addRecitationDiagnostic(
         'استرجاع TJ3: ${result.wordKey} | الثقة ${result.score.toStringAsFixed(2)}',
@@ -1527,6 +1549,16 @@ class MushafScreenState extends State<MushafScreen> {
 
     if (type == 'chunk') {
       if (!_acceptQuranLabChunks) return;
+      _monitor.recordPipelineStep(
+        stage: 'استقبال المقاطع من محرك Android',
+        file: 'android/app/src/main/kotlin/com/itluha/sah/MainActivity.kt',
+        status: 'وصل مقطع صوتي إلى التطبيق',
+      );
+      _monitor.recordPipelineStep(
+        stage: 'تمرير أحداث المحرك إلى Flutter',
+        file: 'lib/features/recitation/data/quranlab_recitation_service.dart',
+        status: 'وصل حدث chunk إلى شاشة المصحف',
+      );
 
       _quranLabDiagnosticChunkNumber++;
 
@@ -1587,6 +1619,18 @@ class MushafScreenState extends State<MushafScreen> {
         eventWordList,
       );
       _monitor.finishStage('phoneme_conversion', conversionWatch);
+      _monitor.recordPipelineStep(
+        stage: 'تحويل tokenIds إلى مجموعات فونيمات',
+        file: 'lib/features/recitation/data/quranlab_phoneme_converter.dart',
+        status: 'words=${pipelineResult.conversion.words.length}, '
+            'tokens=${pipelineResult.conversion.tokenCount}, '
+            'unknown=${pipelineResult.conversion.unknownTokens.length}',
+      );
+      _monitor.recordPipelineStep(
+        stage: 'تنسيق مسار التحويل',
+        file: 'lib/features/recitation/data/quran_phoneme_pipeline_manager.dart',
+        status: pipelineResult.status,
+      );
       final phonemeConversion = pipelineResult.conversion;
       final hasArabicWordText = eventWordList.any((word) {
         final value = (word['text'] ?? '').toString().trim();
@@ -1883,6 +1927,18 @@ class MushafScreenState extends State<MushafScreen> {
         _acceptQuranLabChunks = true;
 
         final started = await service.start();
+        _monitor.recordPipelineStep(
+          stage: 'بدء محرك الصوت والجسر الأصلي',
+          file: 'android/app/src/main/kotlin/com/itluha/sah/MainActivity.kt',
+          status: started['started'] == true
+              ? 'بدأت جلسة QuranLab'
+              : 'لم يبدأ المحرك',
+        );
+        _monitor.recordPipelineStep(
+          stage: 'قناة أحداث QuranLab',
+          file: 'lib/features/recitation/data/quranlab_recitation_service.dart',
+          status: 'تم طلب بدء بث الأحداث',
+        );
 
         if (!mounted || generation != _recitationGeneration) return;
 
