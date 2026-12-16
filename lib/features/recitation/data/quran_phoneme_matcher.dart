@@ -43,7 +43,7 @@ class QuranPhonemeMatcher {
   final Map<String, List<_AyahReference>> _words;
 
   static String _normalize(String value) =>
-      value.replaceAll(RegExp(r'\\s+'), '');
+      value.replaceAll(RegExp(r'\s+'), '');
 
   static Future<QuranPhonemeMatcher> load() async {
     const asset =
