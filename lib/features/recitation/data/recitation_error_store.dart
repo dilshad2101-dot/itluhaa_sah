@@ -93,8 +93,7 @@ class RecitationErrorStore {
   }
 
   Future<List<RecitationError>> loadAll() async {
-    try {
-      final file = await _getFile();
+    final file = await _getFile();
       if (!await file.exists()) return [];
 
       final content = await file.readAsString();
@@ -121,8 +120,7 @@ class RecitationErrorStore {
       }).toList()
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
-      return errors;
-    }
+    return errors;
   }
 
   Future<void> saveAll(List<RecitationError> errors) async {
