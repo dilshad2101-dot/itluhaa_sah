@@ -60,7 +60,7 @@ class MushafScreenState extends State<MushafScreen> {
 
   // مطابقة TJ3 واحدة في كل مرة، مع حفظ جميع المقاطع حسب وصولها.
   bool _tj3MatchRunning = false;
-  final List<MapEntry<int, dynamic>> _tj3PendingMatches = [];
+  final List<_PendingTj3Match> _tj3PendingMatches = [];
   QuranPhraseSearch? _phraseSearch;
   List<QuranPhraseSearchResult> _searchResults = [];
   bool _searchLoading = false;
@@ -818,15 +818,18 @@ class MushafScreenState extends State<MushafScreen> {
   Future<bool> _tryAutoAnchor(String recognizedText) async {
     if (_lastRecitationWordKey != null) return false;
 
+    final generation = _recitationGeneration;
     _indexFuture ??= _buildSearchIndex();
     await _indexFuture!;
 
-    if (!mounted || _phraseSearch == null) return false;
+    if (!mounted ||
+        generation != _recitationGeneration ||
+        _phraseSearch == null) {
+      return false;
+    }
 
     final ordered = _orderedSearchWords!;
-    final indexByKey = _searchIndexByKey!;
-
-    for (final rawToken in recognizedText.split(RegExp(r'\s+'))) {
+    for (final rawToken in recognizedText.split(RegExp(r'\\s+'))) {
       final token = QuranPhraseSearch.normalize(rawToken);
       if (token.isEmpty) continue;
 
@@ -836,51 +839,50 @@ class MushafScreenState extends State<MushafScreen> {
       }
     }
 
+    // نطابق الكلمات كوحدات مستقلة على كامل ترتيب المصحف، لا داخل الصفحة
+    // أو الآية الحالية فقط؛ وهذا يسمح بعبور حدود الآيات والصفحات.
     final maximumWindow = _autoAnchorTokens.length < 8
         ? _autoAnchorTokens.length
         : 8;
 
     for (var size = maximumWindow; size >= 3; size--) {
-      final phrase = _autoAnchorTokens
+      final phraseTokens = _autoAnchorTokens
           .skip(_autoAnchorTokens.length - size)
-          .join();
-
-      if (phrase.isEmpty) continue;
-
-      final matches = _phraseSearch!.searchExact(phrase);
-      if (matches.isEmpty) continue;
-
-      final pageMatches = matches
-          .where((match) => match.page == _pageNumber)
           .toList(growable: false);
+      final matches = <int>[];
 
-      if (pageMatches.length != 1) continue;
+      for (var start = 0; start + size <= ordered.length; start++) {
+        var exact = true;
+        for (var offset = 0; offset < size; offset++) {
+          if (ordered[start + offset].search != phraseTokens[offset]) {
+            exact = false;
+            break;
+          }
+        }
+        if (exact) matches.add(start);
+        if (matches.length > 1) break;
+      }
 
-      final first = pageMatches.single;
-      final parts = first.highlightKey.split(':');
+      // لا نثبت المؤشر عند عبارة مكررة؛ ننتظر نافذة أطول وأكثر تميّزاً.
+      if (matches.length != 1) continue;
+
+      final endIndex = matches.single + size - 1;
+      final target = ordered[endIndex];
+      final parts = target.key.split(':');
       if (parts.length != 3) continue;
 
       final surah = int.tryParse(parts[0]);
       final ayah = int.tryParse(parts[1]);
-      final firstWord = int.tryParse(parts[2]);
-
-      if (surah == null || ayah == null || firstWord == null) continue;
-
-      final lastKey = '$surah:$ayah:${firstWord + size - 1}';
-      final lastIndex = indexByKey[lastKey];
-      if (lastIndex == null) continue;
-
-      final target = ordered[lastIndex];
-      final targetParts = target.key.split(':');
-
-      if (targetParts.length != 3 ||
-          targetParts[0] != '$surah' ||
-          targetParts[1] != '$ayah') {
-        continue;
-      }
+      if (surah == null || ayah == null) continue;
 
       final loaded = await _loadPage(target.page);
-      if (!loaded || !mounted || _page == null) return false;
+      if (!loaded ||
+          !mounted ||
+          _page == null ||
+          generation != _recitationGeneration ||
+          _lastRecitationWordKey != null) {
+        return false;
+      }
 
       try {
         if (_recitationAyahHighlightHandle != null) {
@@ -896,7 +898,7 @@ class MushafScreenState extends State<MushafScreen> {
         );
         final wordHandle = _page!.highlight(target.key, _yellowStyle);
 
-        if (!mounted) return false;
+        if (!mounted || generation != _recitationGeneration) return false;
 
         setState(() {
           _recitationAyahHighlightHandle = ayahHandle;
@@ -906,11 +908,9 @@ class MushafScreenState extends State<MushafScreen> {
         });
 
         _autoAnchorTokens.clear();
-
         _addRecitationDiagnostic(
           'تم تحديد بداية التلاوة تلقائياً عند ${target.key}',
         );
-
         return true;
       } catch (error) {
         _addRecitationDiagnostic('تعذر تثبيت البداية الصوتية: $error');
@@ -918,8 +918,9 @@ class MushafScreenState extends State<MushafScreen> {
       }
     }
 
-    _addRecitationDiagnostic('لم يظهر تطابق قرآني بعد؛ يستمر استقبال التلاوة');
-
+    _addRecitationDiagnostic(
+      'لم يظهر تطابق قرآني فريد من 3 إلى 8 كلمات بعد؛ يستمر استقبال التلاوة',
+    );
     return false;
   }
 
@@ -1290,7 +1291,8 @@ class MushafScreenState extends State<MushafScreen> {
   }
 
   void _enqueueTj3Match(dynamic pipelineResult, int generation) {
-    if (_lastRecitationWordKey == null) {
+    final cursorAtArrival = _lastRecitationWordKey;
+    if (cursorAtArrival == null) {
       _monitor.recordMetric('tj3SkippedWithoutAnchor', 1);
       _monitor.recordEvent('tj3_skipped_without_anchor');
       return;
@@ -1301,7 +1303,13 @@ class MushafScreenState extends State<MushafScreen> {
       return;
     }
 
-    _tj3PendingMatches.add(MapEntry<int, dynamic>(generation, pipelineResult));
+    _tj3PendingMatches.add(
+      _PendingTj3Match(
+        generation: generation,
+        pipelineResult: pipelineResult,
+        afterWordKey: cursorAtArrival,
+      ),
+    );
     _monitor.recordMetric('tj3QueueEnqueued', 1);
     _monitor.recordMaxMetric('tj3QueueMaxPending', _tj3PendingMatches.length);
 
@@ -1317,15 +1325,18 @@ class MushafScreenState extends State<MushafScreen> {
     try {
       while (mounted && _tj3PendingMatches.isNotEmpty) {
         final pendingEntry = _tj3PendingMatches.removeAt(0);
-        final generation = pendingEntry.key;
-        final pending = pendingEntry.value;
+        final generation = pendingEntry.generation;
 
         if (!_acceptQuranLabChunks || generation != _recitationGeneration) {
           _monitor.recordMetric('tj3QueueSkipped', 1);
           continue;
         }
 
-        await _matchAndApplyTj3(pending, generation);
+        await _matchAndApplyTj3(
+          pendingEntry.pipelineResult,
+          generation,
+          afterWordKey: pendingEntry.afterWordKey,
+        );
         _monitor.recordMetric('tj3QueueProcessed', 1);
       }
     } finally {
@@ -1337,14 +1348,18 @@ class MushafScreenState extends State<MushafScreen> {
     }
   }
 
-  Future<void> _matchAndApplyTj3(dynamic pipelineResult, int generation) async {
+  Future<void> _matchAndApplyTj3(
+    dynamic pipelineResult,
+    int generation, {
+    required String afterWordKey,
+  }) async {
     try {
       final tj3Watch = _monitor.startStage('tj3_match');
       late final dynamic matched;
       try {
         matched = await _phonemePipelineManager.matchTj3(
           pipelineResult,
-          afterWordKey: _lastRecitationWordKey,
+          afterWordKey: afterWordKey,
         );
       } finally {
         _monitor.finishStage('tj3_match', tj3Watch);
@@ -2307,6 +2322,18 @@ class MushafScreenState extends State<MushafScreen> {
       ),
     );
   }
+}
+
+class _PendingTj3Match {
+  const _PendingTj3Match({
+    required this.generation,
+    required this.pipelineResult,
+    required this.afterWordKey,
+  });
+
+  final int generation;
+  final dynamic pipelineResult;
+  final String afterWordKey;
 }
 
 class _QuranSearchWord {
