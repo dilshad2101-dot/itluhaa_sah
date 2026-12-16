@@ -1310,6 +1310,13 @@ class MushafScreenState extends State<MushafScreen> {
         'tj3_queue_cleared',
         details: 'reason=$reason pending=$pendingCount',
       );
+      for (final pending in _tj3PendingMatches) {
+        _monitor.finishTrace(
+          pending.traceId,
+          reachedCursor: false,
+          reason: 'أُلغي المقطع قبل المطابقة: $reason',
+        );
+      }
     }
     _tj3PendingMatches.clear();
   }
