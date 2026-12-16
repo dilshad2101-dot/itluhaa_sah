@@ -1071,26 +1071,42 @@ class MushafScreenState extends State<MushafScreen> {
         return;
       }
 
-      // الكلمات المطابقة حرفياً فقط تصبح خضراء.
+      // احفظ مراجعة الأخطاء أولاً، لكن لا تغيّر ألوان الكلمات أو المؤشر
+      // قبل التأكد مجدداً أن هذه النتيجة ما زالت الأحدث بعد كل await.
+      final wordsToReview = matchedWords
+          .where((word) => _recitationErrorKeys.contains(word.key))
+          .toList(growable: false);
+
+      for (final word in wordsToReview) {
+        try {
+          await RecitationErrorStore.instance.markReviewed(
+            'quran-word-${word.key}',
+            true,
+          );
+        } catch (error) {
+          debugPrint('Could not mark reviewed ${word.key}: $error');
+        }
+
+        final cursorAfterReviewIndex = indexByKey[_lastRecitationWordKey];
+        if (!mounted ||
+            cursorAfterReviewIndex != null &&
+                bestEndIndex <= cursorAfterReviewIndex) {
+          _addRecitationDiagnostic(
+            'تجاهل نتيجة نصية أصبحت قديمة أثناء حفظ المراجعة؛ لم يُرجع المؤشر',
+          );
+          return;
+        }
+      }
+
+      // لا نلوّن الكلمات إلا بعد انتهاء جميع عمليات الحفظ والتحقق من حداثة النتيجة.
       if (_lastRecitationWordKey != null) {
         _recitationCorrectKeys.add(_lastRecitationWordKey!);
       }
-
       for (final word in matchedWords) {
         if (word.key != selectedKey) {
           _recitationCorrectKeys.add(word.key);
         }
-
-        if (_recitationErrorKeys.remove(word.key)) {
-          try {
-            await RecitationErrorStore.instance.markReviewed(
-              'quran-word-${word.key}',
-              true,
-            );
-          } catch (error) {
-            debugPrint('Could not mark reviewed ${word.key}: $error');
-          }
-        }
+        _recitationErrorKeys.remove(word.key);
       }
 
       if (_recitationAyahHighlightHandle != null) {
