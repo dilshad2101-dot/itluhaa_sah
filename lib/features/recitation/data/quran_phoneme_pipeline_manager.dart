@@ -80,7 +80,11 @@ class QuranPhonemePipelineManager {
     }
 
     final retriever = await _loadTj3();
-    final found = await retriever.match(ids, afterWordKey: afterWordKey);
+    final found = await retriever.match(
+      ids,
+      afterWordKey: afterWordKey,
+      requireUnique: afterWordKey == null,
+    );
 
     return QuranPhonemePipelineResult(
       conversion: result.conversion,
