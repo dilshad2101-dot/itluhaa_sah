@@ -92,9 +92,24 @@ class RecitationErrorStore {
     return File('${directory.path}/recitation_errors.json');
   }
 
+  Future<void> _recoverBackup(File file) async {
+    final backup = File('${file.path}.bak');
+    if (!await backup.exists()) return;
+
+    if (!await file.exists()) {
+      // استعادة آخر نسخة سليمة إذا انقطع التطبيق بعد نقل الأصل.
+      await backup.rename(file.path);
+      return;
+    }
+
+    // وجود الأصل يعني أن تثبيت الملف الجديد اكتمل؛ هذه نسخة احتياطية قديمة.
+    await backup.delete();
+  }
+
   Future<List<RecitationError>> loadAll() async {
     final file = await _getFile();
-      if (!await file.exists()) return [];
+    await _recoverBackup(file);
+    if (!await file.exists()) return [];
 
       final content = await file.readAsString();
       if (content.trim().isEmpty) {
@@ -128,16 +143,7 @@ class RecitationErrorStore {
     final temporary = File('${file.path}.tmp');
     final backup = File('${file.path}.bak');
 
-    // استعادة نسخة احتياطية متروكة بعد انقطاع سابق إذا كان الأصل مفقوداً.
-    if (await backup.exists()) {
-      if (!await file.exists()) {
-        await backup.rename(file.path);
-      } else {
-        // وجود الأصل والنسخة الاحتياطية يعني أن عملية سابقة وصلت إلى
-        // تثبيت الملف الجديد؛ نحذف النسخة القديمة قبل بدء عملية جديدة.
-        await backup.delete();
-      }
-    }
+    await _recoverBackup(file);
 
     // نكتب ونغلق الملف المؤقت أولاً، ولا نمس الملف الحالي في هذه المرحلة.
     await temporary.writeAsString(
