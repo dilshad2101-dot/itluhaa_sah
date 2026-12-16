@@ -1390,6 +1390,12 @@ class MushafScreenState extends State<MushafScreen> {
         _monitor.finishStage('tj3_match', tj3Watch);
       }
       final result = matched.tj3Match;
+      _monitor.recordMetric('tj3Attempts', 1);
+      if (result != null) {
+        _monitor.recordMetric('tj3Matches', 1);
+      } else {
+        _monitor.recordMetric('tj3NoMatch', 1);
+      }
       _monitor.recordPipelineStep(
         stage: 'إدارة المطابقة',
         file: 'lib/features/recitation/data/quran_phoneme_pipeline_manager.dart',
@@ -1632,6 +1638,18 @@ class MushafScreenState extends State<MushafScreen> {
         status: pipelineResult.status,
       );
       final phonemeConversion = pipelineResult.conversion;
+      _monitor.recordMetric(
+        'convertedPhonemeWords',
+        phonemeConversion.words.length,
+      );
+      _monitor.recordMetric(
+        'phonemeCandidateArabicWords',
+        phonemeConversion.candidateArabicWords.length,
+      );
+      _monitor.recordMetric(
+        'phonemeUnknownTokens',
+        phonemeConversion.unknownTokens.length,
+      );
       final hasArabicWordText = eventWordList.any((word) {
         final value = (word['text'] ?? '').toString().trim();
         return value.isNotEmpty && _isArabicRecitationText(value);
