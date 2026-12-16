@@ -20,14 +20,26 @@ class _RecitationErrorsScreenState extends State<RecitationErrorsScreen> {
     _loadErrors();
   }
 
-  Future<void> _loadErrors() async {
-    final errors = await RecitationErrorStore.instance.loadAll();
-    if (!mounted) return;
+  String? _loadFailure;
 
-    setState(() {
-      _errors = errors;
-      _loading = false;
-    });
+  Future<void> _loadErrors() async {
+    try {
+      final errors = await RecitationErrorStore.instance.loadAll();
+      if (!mounted) return;
+
+      setState(() {
+        _errors = errors;
+        _loadFailure = null;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _loadFailure = error.toString();
+        _loading = false;
+      });
+    }
   }
 
   Future<void> _markReviewed(RecitationError error) async {
@@ -92,6 +104,9 @@ class _RecitationErrorsScreenState extends State<RecitationErrorsScreen> {
                 child: ListView(
                   padding: const EdgeInsets.all(14),
                   children: [
+                    if (_loadFailure != null)
+                      _loadFailureState()
+                    else ...[
                     Row(
                       children: [
                         Expanded(
@@ -146,9 +161,59 @@ class _RecitationErrorsScreenState extends State<RecitationErrorsScreen> {
                       _emptyState()
                     else
                       ...visibleErrors.map(_errorCard),
+                    ],
                   ],
                 ),
               ),
+      ),
+    );
+  }
+
+  Widget _loadFailureState() {
+    return Container(
+      margin: const EdgeInsets.only(top: 45),
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE5B7B3)),
+      ),
+      child: Column(
+        children: [
+          const Icon(
+            Icons.warning_amber_rounded,
+            size: 48,
+            color: Color(0xFFB83E38),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'تعذر قراءة سجل أخطاء التلاوة',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF174D3C),
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'لم نعرض سجلاً فارغاً حتى لا نخفي بياناتك. حاول إعادة التحميل بعد التحقق من ملف السجل.',
+            textAlign: TextAlign.center,
+            style: TextStyle(height: 1.5, color: Color(0xFF64736B)),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            _loadFailure ?? '',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 11, color: Color(0xFF8A4A43)),
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: _loadErrors,
+            icon: const Icon(Icons.refresh),
+            label: const Text('إعادة المحاولة'),
+          ),
+        ],
       ),
     );
   }
