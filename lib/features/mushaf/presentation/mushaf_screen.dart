@@ -1314,7 +1314,7 @@ class MushafScreenState extends State<MushafScreen> {
     _tj3PendingMatches.clear();
   }
 
-  void _enqueueTj3Match(dynamic pipelineResult, int generation) {
+  void _enqueueTj3Match(dynamic pipelineResult, int generation, int traceId) {
     // اسمح للمطابقة الفونيمية بتأسيس المؤشر عند عدم وجود نقطة بداية.
     // في هذه الحالة يطلب مدير المسار مرشحاً فريداً من نافذة كافية الطول.
     final cursorAtArrival = _lastRecitationWordKey;
@@ -1329,6 +1329,7 @@ class MushafScreenState extends State<MushafScreen> {
         generation: generation,
         pipelineResult: pipelineResult,
         afterWordKey: cursorAtArrival,
+        traceId: traceId,
       ),
     );
     _monitor.recordMetric('tj3QueueEnqueued', 1);
@@ -1361,6 +1362,7 @@ class MushafScreenState extends State<MushafScreen> {
           pendingEntry.pipelineResult,
           generation,
           afterWordKey: cursorAtProcessing,
+          traceId: pendingEntry.traceId,
         );
         _monitor.recordMetric('tj3QueueProcessed', 1);
       }
@@ -1377,6 +1379,7 @@ class MushafScreenState extends State<MushafScreen> {
     dynamic pipelineResult,
     int generation, {
     required String? afterWordKey,
+    required int traceId,
   }) async {
     try {
       final tj3Watch = _monitor.startStage('tj3_match');
@@ -1390,6 +1393,12 @@ class MushafScreenState extends State<MushafScreen> {
         _monitor.finishStage('tj3_match', tj3Watch);
       }
       final result = matched.tj3Match;
+      _monitor.recordTraceStage(
+        traceId,
+        stage: 'TJ3',
+        status: result == null ? 'لم يحدث تطابق' : 'تطابق ${result.wordKey}',
+        details: matched.status.toString(),
+      );
       _monitor.recordMetric('tj3Attempts', 1);
       if (result != null) {
         _monitor.recordMetric('tj3Matches', 1);
@@ -1416,6 +1425,11 @@ class MushafScreenState extends State<MushafScreen> {
           !mounted ||
           generation != _recitationGeneration ||
           !_acceptQuranLabChunks) {
+        _monitor.finishTrace(
+          traceId,
+          reachedCursor: false,
+          reason: result == null ? matched.status.toString() : 'تغيرت جلسة التلاوة قبل تطبيق النتيجة',
+        );
         if (mounted && result == null) {
           _addRecitationDiagnostic(matched.status);
         }
@@ -1434,6 +1448,8 @@ class MushafScreenState extends State<MushafScreen> {
       );
 
       if (targetIndex == null) {
+        _monitor.recordTraceStage(traceId, stage: 'QVP', status: 'لم يوجد مفتاح الكلمة في الفهرس');
+        _monitor.finishTrace(traceId, reachedCursor: false, reason: 'QVP key missing: ${result.wordKey}');
         _monitor.recordPipelineStep(
           stage: 'ربط مفتاح TJ3 بفهرس المصحف',
           file: 'lib/features/mushaf/presentation/mushaf_screen.dart',
@@ -1454,6 +1470,7 @@ class MushafScreenState extends State<MushafScreen> {
         return;
       }
 
+      _monitor.recordTraceStage(traceId, stage: 'QVP', status: 'تم تحديد موضع الكلمة: ${result.wordKey}');
       final selected = ordered[targetIndex];
       final parts = result.wordKey.split(':');
       if (parts.length != 3) return;
@@ -1510,6 +1527,8 @@ class MushafScreenState extends State<MushafScreen> {
         _lastRecitationWordKey = result.wordKey;
         _pendingRecitationText = null;
       });
+      _monitor.recordTraceStage(traceId, stage: 'cursor', status: 'تم تحديث موضع المؤشر', details: result.wordKey);
+      _monitor.finishTrace(traceId, reachedCursor: true, reason: result.wordKey);
       _monitor.recordPipelineStep(
         stage: 'تطبيق المؤشر الأصفر على كلمة المصحف',
         file: 'lib/features/mushaf/presentation/mushaf_screen.dart',
@@ -1520,6 +1539,7 @@ class MushafScreenState extends State<MushafScreen> {
         'استرجاع TJ3: ${result.wordKey} | الثقة ${result.score.toStringAsFixed(2)}',
       );
     } catch (error) {
+      _monitor.finishTrace(traceId, reachedCursor: false, reason: 'exception: $error');
       if (mounted) {
         _addRecitationDiagnostic('تعذر استرجاع الكلمة من مرجع TJ3: $error');
       }
@@ -1655,7 +1675,22 @@ class MushafScreenState extends State<MushafScreen> {
         return value.isNotEmpty && _isArabicRecitationText(value);
       });
       if (!_isArabicRecitationText(text) && !hasArabicWordText) {
-        _enqueueTj3Match(pipelineResult, _recitationGeneration);
+        final traceId = _monitor.beginTrace(
+          source: 'QuranLab chunk #$_quranLabDiagnosticChunkNumber',
+        );
+        _monitor.recordTraceStage(
+          traceId,
+          stage: 'QuranLab',
+          status: 'وصل المقطع الصوتي',
+          details: 'words=${eventWordList.length} tokens=${rawTokens is List ? rawTokens.length : 0}',
+        );
+        _monitor.recordTraceStage(
+          traceId,
+          stage: 'phoneme_conversion',
+          status: pipelineResult.conversion.isComplete ? 'اكتمل التحويل' : 'تحويل غير مكتمل',
+          details: pipelineResult.status.toString(),
+        );
+        _enqueueTj3Match(pipelineResult, _recitationGeneration, traceId);
       }
 
       final candidates = phonemeConversion.candidateArabicWords;
@@ -2437,11 +2472,13 @@ class _PendingTj3Match {
     required this.generation,
     required this.pipelineResult,
     required this.afterWordKey,
+    required this.traceId,
   });
 
   final int generation;
   final dynamic pipelineResult;
   final String? afterWordKey;
+  final int traceId;
 }
 
 class _QuranSearchWord {
