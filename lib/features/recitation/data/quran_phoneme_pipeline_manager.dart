@@ -51,6 +51,17 @@ class QuranPhonemePipelineManager {
     QuranPhonemePipelineResult result, {
     String? afterWordKey,
   }) async {
+    // لا نمرر رموزاً مجهولة إلى مرجع TJ3؛ فقد تحمل أرقاماً خارج
+    // قاموس QuranLab وتنتج تطابقاً زائفاً رغم أن التحويل غير مكتمل.
+    if (!result.conversion.isComplete) {
+      return QuranPhonemePipelineResult(
+        conversion: result.conversion,
+        status:
+            'أُوقف استرجاع TJ3 لوجود رموز غير معروفة: '
+            '${result.conversion.unknownTokens.join(', ')}',
+      );
+    }
+
     final ids = <int>[];
 
     for (final word in result.conversion.words) {
