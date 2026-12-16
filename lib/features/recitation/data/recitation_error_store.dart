@@ -126,15 +126,48 @@ class RecitationErrorStore {
   Future<void> saveAll(List<RecitationError> errors) async {
     final file = await _getFile();
     final temporary = File('${file.path}.tmp');
+    final backup = File('${file.path}.bak');
 
+    // استعادة نسخة احتياطية متروكة بعد انقطاع سابق إذا كان الأصل مفقوداً.
+    if (await backup.exists()) {
+      if (!await file.exists()) {
+        await backup.rename(file.path);
+      } else {
+        // وجود الأصل والنسخة الاحتياطية يعني أن عملية سابقة وصلت إلى
+        // تثبيت الملف الجديد؛ نحذف النسخة القديمة قبل بدء عملية جديدة.
+        await backup.delete();
+      }
+    }
+
+    // نكتب ونغلق الملف المؤقت أولاً، ولا نمس الملف الحالي في هذه المرحلة.
     await temporary.writeAsString(
       jsonEncode(errors.map((error) => error.toJson()).toList()),
       flush: true,
     );
 
-    // Rename داخل المجلد نفسه يستبدل الملف ذرياً على Android/Linux.
-    // لا نحذف الملف الأصلي مسبقاً حتى لا نفقده إذا فشل الاستبدال.
-    await temporary.rename(file.path);
+    var originalMoved = false;
+    try {
+      if (await file.exists()) {
+        await file.rename(backup.path);
+        originalMoved = true;
+      }
+
+      // Dart File.rename لا يقدم ضماناً ذرياً لاستبدال ملف موجود.
+      await temporary.rename(file.path);
+
+      if (originalMoved && await backup.exists()) {
+        await backup.delete();
+      }
+    } catch (error) {
+      // إذا فشل تثبيت الجديد، أعد الأصل من النسخة الاحتياطية.
+      if (originalMoved && await backup.exists()) {
+        if (await file.exists()) {
+          await file.delete();
+        }
+        await backup.rename(file.path);
+      }
+      rethrow;
+    }
   }
 
   Future<void> add(RecitationError error) async {
