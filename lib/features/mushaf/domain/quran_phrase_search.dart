@@ -78,12 +78,14 @@ class QuranPhraseSearch {
       final display = <String>[];
       final searchable = <int>[];
       final keys = <String>[];
+      final pages = <int>[];
 
       for (final word in group) {
         display.add(word.text);
         for (final rune in word.search.runes) {
           searchable.add(rune);
           keys.add(word.key);
+          pages.add(word.page);
         }
       }
 
@@ -97,6 +99,7 @@ class QuranPhraseSearch {
           text: display.join(' '),
           characters: searchable,
           characterKeys: keys,
+          characterPages: pages,
         ),
       );
     }
@@ -255,7 +258,7 @@ class QuranPhraseSearch {
           surahNumber: ayah.surah,
           surahName: surahNames[ayah.surah - 1],
           ayahNumber: ayah.ayah,
-          page: ayah.page,
+          page: ayah.characterPages[keyIndex],
           ayahText: ayah.text,
           highlightKey: ayah.characterKeys[keyIndex],
         ),
@@ -308,7 +311,7 @@ class QuranPhraseSearch {
             surahNumber: ayah.surah,
             surahName: surahNames[ayah.surah - 1],
             ayahNumber: ayah.ayah,
-            page: ayah.page,
+            page: ayah.characterPages[start],
             ayahText: ayah.text,
             highlightKey: ayah.characterKeys[start],
           ),
@@ -430,6 +433,7 @@ class _SearchAyah {
     required this.text,
     required this.characters,
     required this.characterKeys,
+    required this.characterPages,
   });
 
   final int surah;
@@ -438,4 +442,5 @@ class _SearchAyah {
   final String text;
   final List<int> characters;
   final List<String> characterKeys;
+  final List<int> characterPages;
 }
