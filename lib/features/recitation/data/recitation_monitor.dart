@@ -9,6 +9,9 @@ class RecitationMonitor {
   final Map<String, int> _stageCounts = {};
   final ListQueue<String> _errors = ListQueue<String>();
   final ListQueue<String> _phonemeSamples = ListQueue<String>();
+  final Map<String, int> _pipelineCounts = {};
+  final Map<String, String> _pipelineFiles = {};
+  final Map<String, String> _pipelineStatuses = {};
 
   int? _lastEventUs;
   int _maxEventGapMs = 0;
@@ -27,6 +30,9 @@ class RecitationMonitor {
     _stageCounts.clear();
     _errors.clear();
     _phonemeSamples.clear();
+    _pipelineCounts.clear();
+    _pipelineFiles.clear();
+    _pipelineStatuses.clear();
     _maxEventGapMs = 0;
     _eventGaps = 0;
     _lastEventUs = null;
@@ -106,6 +112,17 @@ class RecitationMonitor {
           'words=$wordCount tokens=$tokenCount settled=$settled '
           'speech=$speech final=$isFinal arabic=$arabicWordCount',
     );
+  }
+
+  void recordPipelineStep({
+    required String stage,
+    required String file,
+    required String status,
+  }) {
+    if (!_running) return;
+    _pipelineCounts.update(stage, (value) => value + 1, ifAbsent: () => 1);
+    _pipelineFiles[stage] = file;
+    _pipelineStatuses[stage] = status;
   }
 
   void recordMetric(String name, int value) {
@@ -192,6 +209,23 @@ class RecitationMonitor {
       ..writeln('الأخطاء المحفوظة: ${_errors.length}')
       ..writeln('\nتشخيص المرحلة:')
       ..writeln(_diagnosis());
+
+    buffer.writeln('\nتتبع ربط ملفات المعالجة:');
+    if (_pipelineCounts.isEmpty) {
+      buffer.writeln('لم تُسجل مراحل ربط الملفات في هذه الجلسة.');
+    } else {
+      for (final stage in _pipelineCounts.keys) {
+        buffer.writeln(
+          '$stage | الملف: ${_pipelineFiles[stage]} | '
+          'المرات: ${_pipelineCounts[stage]} | '
+          'آخر حالة: ${_pipelineStatuses[stage]}',
+        );
+      }
+    }
+    buffer.writeln(
+      'ملاحظة: الملفات البرمجية لا تُحوَّل إلى بعضها؛ '
+      'الذي ينتقل بينها هو بيانات التلاوة بالتتابع.',
+    );
 
     if (_metrics.isNotEmpty) {
       buffer.writeln('\nقياسات الصوت والتحويل:');
