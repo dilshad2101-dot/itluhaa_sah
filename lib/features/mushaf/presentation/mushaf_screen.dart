@@ -1061,6 +1061,16 @@ class MushafScreenState extends State<MushafScreen> {
       final loaded = await _loadPage(selected.page);
       if (!loaded || !mounted || _page == null) return;
 
+      // قد تصل نافذة صوتية أخرى أثناء تحميل الصفحة؛ لا نسمح لنتيجة
+      // أقدم بإرجاع المؤشر إلى موضع سبق تجاوزه.
+      final latestCursorIndex = indexByKey[_lastRecitationWordKey];
+      if (latestCursorIndex != null && bestEndIndex <= latestCursorIndex) {
+        _addRecitationDiagnostic(
+          'تجاهل نتيجة نصية قديمة بعد تقدم المؤشر؛ لم تتم إعادته للخلف',
+        );
+        return;
+      }
+
       // الكلمات المطابقة حرفياً فقط تصبح خضراء.
       if (_lastRecitationWordKey != null) {
         _recitationCorrectKeys.add(_lastRecitationWordKey!);
@@ -1399,8 +1409,8 @@ class MushafScreenState extends State<MushafScreen> {
         return;
       }
 
-      final previousCursorKey = _lastRecitationWordKey;
-      final cursorIndex = indexByKey[previousCursorKey];
+      final cursorKeyBeforePageLoad = _lastRecitationWordKey;
+      final cursorIndex = indexByKey[cursorKeyBeforePageLoad];
       if (cursorIndex != null && targetIndex <= cursorIndex) {
         _addRecitationDiagnostic(
           'تجاهل تطابق TJ3 المكرر أو الأقدم: ${result.wordKey}',
@@ -1424,6 +1434,17 @@ class MushafScreenState extends State<MushafScreen> {
           !mounted ||
           _page == null ||
           generation != _recitationGeneration) {
+        return;
+      }
+
+      // قد يتقدم مسار النص العربي أثناء انتظار تحميل صفحة نتيجة TJ3.
+      // أعد فحص المؤشر بعد await لمنع تطبيق نتيجة أصبحت أقدم.
+      final previousCursorKey = _lastRecitationWordKey;
+      final latestCursorIndex = indexByKey[previousCursorKey];
+      if (latestCursorIndex != null && targetIndex <= latestCursorIndex) {
+        _addRecitationDiagnostic(
+          'تجاهل نتيجة TJ3 أصبحت أقدم أثناء تحميل الصفحة: ${result.wordKey}',
+        );
         return;
       }
 
