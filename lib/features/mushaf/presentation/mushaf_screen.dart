@@ -1697,7 +1697,12 @@ class MushafScreenState extends State<MushafScreen> {
       final conversionWatch = _monitor.startStage('phoneme_conversion');
       final phonemeWindowWords = (!_isArabicRecitationText(text) &&
               !hasArabicWordText)
-          ? _quranLabPhonemeWindow.values.toList(growable: false)
+          ? (_quranLabPhonemeWindow.values.toList()
+            ..sort((a, b) {
+              final aIndex = (a['index'] as num?)?.toInt() ?? 0;
+              final bIndex = (b['index'] as num?)?.toInt() ?? 0;
+              return aIndex.compareTo(bIndex);
+            }))
           : eventWordList;
       final pipelineResult = _phonemePipelineManager.processWordGroups(
         phonemeWindowWords,
