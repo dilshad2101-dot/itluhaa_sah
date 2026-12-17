@@ -2074,6 +2074,9 @@ class MushafScreenState extends State<MushafScreen> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _acceptQuranLabChunks = false;
+    _recitationGeneration++;
+    _clearTj3PendingMatches('screen_disposed');
 
     final subscription = _quranLabEventSubscription;
     if (subscription != null) {
