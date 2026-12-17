@@ -56,6 +56,8 @@ class MushafScreenState extends State<MushafScreen> {
   bool _quranLabFinalized = false;
   int _quranLabDiagnosticChunkNumber = 0;
   List<String> _quranLabPreviousWordSignatures = [];
+  // نافذة فونيمية متحركة تجمع الكلمات الجديدة وتزيل تداخل المقاطع.
+  final Map<String, Map> _quranLabPhonemeWindow = <String, Map>{};
   int _recitationGeneration = 0;
 
   // مطابقة TJ3 واحدة في كل مرة، مع حفظ جميع المقاطع حسب وصولها.
@@ -1322,8 +1324,7 @@ class MushafScreenState extends State<MushafScreen> {
   }
 
   void _enqueueTj3Match(dynamic pipelineResult, int generation, int traceId) {
-    // اسمح للمطابقة الفونيمية بتأسيس المؤشر عند عدم وجود نقطة بداية.
-    // في هذه الحالة يطلب مدير المسار مرشحاً فريداً من نافذة كافية الطول.
+    // تُرسل النافذة المتحركة المجمعة إلى TJ3، ويُسمح بالتأسيس دون مؤشر سابق.
     final cursorAtArrival = _lastRecitationWordKey;
     if (!mounted ||
         !_acceptQuranLabChunks ||
@@ -1615,38 +1616,68 @@ class MushafScreenState extends State<MushafScreen> {
       final currentSignatures = eventWordList.map((word) {
         return '${word['index']}:'
             '${word['text']}:'
-            '${(word['tokenIds'] as List?)?.join(',') ?? ''}';      }).toList();
+            '${(word['tokenIds'] as List?)?.join(',') ?? ''}';
+      }).toList(growable: false);
 
       final previousSet = _quranLabPreviousWordSignatures.toSet();
       final repeatedCount = currentSignatures
           .where(previousSet.contains)
           .length;
+      final isFinalChunk = event['isFinal'] == true;
+      final text = event['text']?.toString() ?? '';
+      final hasArabicWordText = eventWordList.any((word) {
+        final value = (word['text'] ?? '').toString().trim();
+        return value.isNotEmpty && _isArabicRecitationText(value);
+      });
+      var addedPhonemeWords = 0;
+      var updatedPhonemeWords = 0;
+
+      // word.index ثابت للكلمة عبر المقاطع؛ لذلك نحدّث النسخة نفسها
+      // عند ورود تصحيح، ولا نضيفها مرة ثانية عند تداخل المقاطع.
+      if (!_isArabicRecitationText(text) && !hasArabicWordText) {
+        for (final word in eventWordList) {
+          final index = word['index'];
+          final firstMs = word['firstMs'];
+          final ids = word['tokenIds'];
+          if (index is! num || ids is! List || ids.isEmpty) continue;
+
+          final key = 'index:${index.toInt()}';
+          final signature = '${word['text']}: ${ids.join(',')}';
+          final previous = _quranLabPhonemeWindow[key];
+          final previousIds = previous?['tokenIds'];
+          final previousSignature = previous == null
+              ? null
+              : '${previous['text']}: ${previousIds is List ? previousIds.join(',') : ''}';
+          if (previousSignature == signature) continue;
+
+          _quranLabPhonemeWindow[key] = Map<String, dynamic>.from(word);
+          if (previous == null) {
+            addedPhonemeWords++;
+          } else {
+            updatedPhonemeWords++;
+          }
+        }
+
+        // لا نحتفظ إلا بآخر 8 كلمات؛ النافذة تبقى محدودة وآنية.
+        while (_quranLabPhonemeWindow.length > 8) {
+          _quranLabPhonemeWindow.remove(_quranLabPhonemeWindow.keys.first);
+        }
+      }
 
       debugPrint(
         '[QuranLabChunks] '
         'chunk=$_quranLabDiagnosticChunkNumber '
         'words=${eventWordList.length} '
         'settled=${event['settled']} '
-        'final=${event['isFinal']} '
+        'final=$isFinalChunk '
         'repeated=$repeatedCount '
+        'window=${_quranLabPhonemeWindow.length} '
+        'added=$addedPhonemeWords updated=$updatedPhonemeWords '
         'indexes=${eventWordList.map((w) => w['index']).join(',')} '
         'times=${eventWordList.map((w) => '${w['firstMs']}-${w['lastMs']}').join(',')}',
       );
 
       _quranLabPreviousWordSignatures = currentSignatures;
-
-      // إيقاف المقطع المكرر قبل التحويل والمعالجة.
-      final isFinalChunk = event['isFinal'] == true;
-      final isExactDuplicateChunk =
-          eventWordList.isNotEmpty && repeatedCount == eventWordList.length;
-
-      if (!isFinalChunk && isExactDuplicateChunk) {
-        debugPrint(
-          '[QuranLabChunks] تجاهل مبكر لمقطع مكرر '
-          'chunk=$_quranLabDiagnosticChunkNumber',
-        );
-        return;
-      }
 
       final text = event['text']?.toString() ?? '';
       final rawTokens = event['tokens'];
@@ -1665,10 +1696,17 @@ class MushafScreenState extends State<MushafScreen> {
       }
 
       final conversionWatch = _monitor.startStage('phoneme_conversion');
+      final phonemeWindowWords = (!_isArabicRecitationText(text) &&
+              !hasArabicWordText)
+          ? _quranLabPhonemeWindow.values.toList(growable: false)
+          : eventWordList;
       final pipelineResult = _phonemePipelineManager.processWordGroups(
-        eventWordList,
+        phonemeWindowWords,
       );
       _monitor.finishStage('phoneme_conversion', conversionWatch);
+      _monitor.recordMetric('phonemeWindowWords', _quranLabPhonemeWindow.length);
+      _monitor.recordMetric('phonemeWindowNewWords', addedPhonemeWords);
+      _monitor.recordMetric('phonemeWindowUpdatedWords', updatedPhonemeWords);
       _monitor.recordPipelineStep(
         stage: 'تحويل tokenIds إلى مجموعات فونيمات',
         file: 'lib/features/recitation/data/quranlab_phoneme_converter.dart',
@@ -1694,10 +1732,6 @@ class MushafScreenState extends State<MushafScreen> {
         'phonemeUnknownTokens',
         phonemeConversion.unknownTokens.length,
       );
-      final hasArabicWordText = eventWordList.any((word) {
-        final value = (word['text'] ?? '').toString().trim();
-        return value.isNotEmpty && _isArabicRecitationText(value);
-      });
       if (!_isArabicRecitationText(text) && !hasArabicWordText) {
         final traceId = _monitor.beginTrace(
           source: 'QuranLab chunk #$_quranLabDiagnosticChunkNumber',
@@ -1706,7 +1740,12 @@ class MushafScreenState extends State<MushafScreen> {
           traceId,
           stage: 'QuranLab',
           status: 'وصل المقطع الصوتي',
-          details: 'words=${eventWordList.length} tokens=${rawTokens is List ? rawTokens.length : 0}',
+          details: 'words=${eventWordList.length} new=$addedPhonemeWords updated=$updatedPhonemeWords',
+        );
+        _monitor.recordTraceStage(
+          traceId,
+          stage: 'phoneme_window',
+          status: 'تجميع ${_quranLabPhonemeWindow.length} كلمات فريدة',
         );
         _monitor.recordTraceStage(
           traceId,
@@ -1714,7 +1753,22 @@ class MushafScreenState extends State<MushafScreen> {
           status: pipelineResult.conversion.isComplete ? 'اكتمل التحويل' : 'تحويل غير مكتمل',
           details: pipelineResult.status.toString(),
         );
-        _enqueueTj3Match(pipelineResult, _recitationGeneration, traceId);
+
+        if (addedPhonemeWords + updatedPhonemeWords == 0) {
+          _monitor.finishTrace(
+            traceId,
+            reachedCursor: false,
+            reason: 'مقطع مكرر؛ لم يضف كلمة فونيمية جديدة',
+          );
+        } else if (_quranLabPhonemeWindow.length < 3) {
+          _monitor.finishTrace(
+            traceId,
+            reachedCursor: false,
+            reason: 'تُجمع الكلمات؛ يلزم 3 كلمات على الأقل قبل مطابقة TJ3',
+          );
+        } else {
+          _enqueueTj3Match(pipelineResult, _recitationGeneration, traceId);
+        }
       }
 
       final candidates = phonemeConversion.candidateArabicWords;
@@ -1950,6 +2004,7 @@ class MushafScreenState extends State<MushafScreen> {
         _quranLabFinalized = false;
         _quranLabDiagnosticChunkNumber = 0;
         _quranLabPreviousWordSignatures = [];
+        _quranLabPhonemeWindow.clear();
         _quranLabDraining = false;
         _monitor.startSession();
         _clearTj3PendingMatches('new_session');
