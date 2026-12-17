@@ -79,6 +79,7 @@ class MushafScreenState extends State<MushafScreen> {
   String? _lastRecognitionWindowText;
 
   final List<String> _autoAnchorTokens = [];
+  final List<String> _matchTokens = [];
   bool _recitationQueueRunning = false;
   String _recitationQueuePendingText = '';
   int _recitationQueuePendingGeneration = -1;
@@ -686,6 +687,7 @@ class MushafScreenState extends State<MushafScreen> {
         _lastRecitationWordKey = result.highlightKey;
         _manualRecitationStartPending = true;
         _autoAnchorTokens.clear();
+        _matchTokens.clear();
         _lastRecognitionWindowText = null;
         _pendingRecitationText = null;
         _searchResults = [];
@@ -909,6 +911,7 @@ class MushafScreenState extends State<MushafScreen> {
         });
 
         _autoAnchorTokens.clear();
+        _matchTokens.clear();
         _addRecitationDiagnostic(
           'تم تحديد بداية التلاوة تلقائياً عند ${target.key}',
         );
@@ -951,18 +954,15 @@ class MushafScreenState extends State<MushafScreen> {
         return;
       }
 
-      final tokens = input
+      _matchTokens.addAll(input
           .split(RegExp(r'\s+'))
           .map(QuranPhraseSearch.normalize)
-          .where((token) => token.isNotEmpty)
-          .toList(growable: false);
-
-      if (tokens.length < 3) {
-        _addRecitationDiagnostic(
-          'المطابقة تحتاج إلى 3 كلمات قرآنية على الأقل؛ لم يتحرك المؤشر',
-        );
-        return;
+          .where((token) => token.isNotEmpty));
+      if (_matchTokens.length > 8) {
+        _matchTokens.removeRange(0, _matchTokens.length - 8);
       }
+      final tokens = List<String>.of(_matchTokens);
+      if (tokens.length < 3) return;
 
       int? bestStartIndex;
       int? bestEndIndex;
@@ -1003,20 +1003,20 @@ class MushafScreenState extends State<MushafScreen> {
               for (final match in matches) {
                 final firstIndex = indexByKey[match.highlightKey];
 
-                if (firstIndex == null ||
-                    firstIndex <= cursorIndex ||
-                    firstIndex > cursorIndex + 2) {
+                if (firstIndex == null) continue;
+                final lastIndex = firstIndex + matchCount - 1;
+                if (firstIndex > cursorIndex + 2 ||
+                    lastIndex <= cursorIndex) {
                   continue;
                 }
-
-                final lastIndex = firstIndex + matchCount - 1;
                 if (lastIndex >= ordered.length) continue;
 
                 // تحقق ثانٍ من أن الكلمات متتابعة حرفياً في فهرس المصحف.
                 var sequenceIsExact = true;
 
                 for (var i = 0; i < matchCount; i++) {
-                  if (ordered[firstIndex + i].search != phraseTokens[i]) {
+                  if (QuranPhraseSearch.normalize(ordered[firstIndex + i].search) !=
+                      phraseTokens[i]) {
                     sequenceIsExact = false;
                     break;
                   }
@@ -1027,7 +1027,7 @@ class MushafScreenState extends State<MushafScreen> {
                 if (matchCount > bestCount ||
                     (matchCount == bestCount &&
                         (bestStartIndex == null ||
-                            firstIndex < bestStartIndex))) {
+                            firstIndex > bestStartIndex))) {
                   bestCount = matchCount;
                   bestStartIndex = firstIndex;
                   bestEndIndex = lastIndex;
@@ -2034,6 +2034,7 @@ class MushafScreenState extends State<MushafScreen> {
         _recitationCorrectKeys.clear();
         _manualRecitationStartPending = false;
         _autoAnchorTokens.clear();
+        _matchTokens.clear();
         _pendingRecitationText = null;
         _recitationQueuePendingText = '';
 
