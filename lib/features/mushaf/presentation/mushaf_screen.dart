@@ -1637,7 +1637,6 @@ class MushafScreenState extends State<MushafScreen> {
       if (!_isArabicRecitationText(text) && !hasArabicWordText) {
         for (final word in eventWordList) {
           final index = word['index'];
-          final firstMs = word['firstMs'];
           final ids = word['tokenIds'];
           if (index is! num || ids is! List || ids.isEmpty) continue;
 
