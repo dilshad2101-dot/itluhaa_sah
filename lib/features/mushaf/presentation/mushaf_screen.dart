@@ -1678,7 +1678,6 @@ class MushafScreenState extends State<MushafScreen> {
 
       _quranLabPreviousWordSignatures = currentSignatures;
 
-      final text = event['text']?.toString() ?? '';
       final rawTokens = event['tokens'];
       var tokens = '';
 
