@@ -87,9 +87,10 @@ class QuranLabPhonemeStreamBuffer {
 
     final reportedStable = settledTokenCount == null
         ? current.length
-        : settledTokenCount.clamp(0, current.length);
+        : settledTokenCount.clamp(0, current.length).toInt();
     _stableTokenCount = (reportedStable - safetyMargin)
-        .clamp(0, current.length);
+        .clamp(0, current.length)
+        .toInt();
 
     final currentStable = _latestTokenIds
         .take(_stableTokenCount)
@@ -122,7 +123,7 @@ class QuranLabPhonemeStreamBuffer {
         .take(_stableTokenCount)
         .toList(growable: false);
     final common = _commonPrefixLength(snapshot.stableTokenIds, currentStable);
-    _committedTokenCount = common.clamp(0, _stableTokenCount);
+    _committedTokenCount = common.clamp(0, _stableTokenCount).toInt();
     return _committedTokenCount;
   }
 
