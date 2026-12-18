@@ -13,6 +13,7 @@ import ai.quranlab.tajweedformer.TajweedSession
 import ai.quranlab.tajweedformer.TajweedSessionOptions
 import android.os.Bundle
 import android.view.WindowManager
+import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -425,24 +426,47 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
                     }
                 }
 
+                var diagnosticChunkSequence = 0
+                val diagnosticIndexHistory = mutableMapOf<String, String>()
+
                 session.chunks.collect { chunk ->
                     val decoded = chunk.decoded
+                    diagnosticChunkSequence += 1
+
+                    val wordPayload = decoded.words.map { word ->
+                        val indexKey = word.index.toString()
+                        val tokenIds = word.tokens.map { it.id }
+                        val signature = "${word.text}|${tokenIds.joinToString(",")}"
+                        val previousSignature = diagnosticIndexHistory.put(indexKey, signature)
+                        val indexStatus = when {
+                            previousSignature == null -> "NEW_INDEX"
+                            previousSignature == signature -> "REPEATED_SAME_WORD"
+                            else -> "REUSED_DIFFERENT_WORD"
+                        }
+
+                        Log.i(
+                            "QuranLabWordIndex",
+                            "chunk=$diagnosticChunkSequence index=$indexKey status=$indexStatus " +
+                                "text=${word.text} firstMs=${word.firstMs} lastMs=${word.lastMs} " +
+                                "confidence=${word.confidence} tokenIds=${tokenIds.joinToString(",")}"
+                        )
+
+                        mapOf<String, Any>(
+                            "index" to word.index,
+                            "text" to word.text,
+                            "firstMs" to word.firstMs,
+                            "lastMs" to word.lastMs,
+                            "confidence" to word.confidence.toDouble(),
+                            "tokenIds" to tokenIds
+                        )
+                    }
 
                     emit(
                         mapOf(
                             "type" to "chunk",
                             "text" to decoded.text,
                             "settled" to decoded.settled,
-                "words" to decoded.words.map { word ->
-                    mapOf<String, Any>(
-                        "index" to word.index,
-                        "text" to word.text,
-                        "firstMs" to word.firstMs,
-                        "lastMs" to word.lastMs,
-                        "confidence" to word.confidence.toDouble(),
-                        "tokenIds" to word.tokens.map { it.id }
-                    )
-                },
+                            "words" to wordPayload,
                             "isFinal" to decoded.isFinal,
                             "speech" to chunk.speech,
                             "tokens" to decoded.tokens.map { token ->
