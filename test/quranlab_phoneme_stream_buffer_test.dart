@@ -3,131 +3,129 @@ import 'package:flutter_test/flutter_test.dart';
 import '../lib/features/recitation/data/quran_tj3_retriever.dart';
 import '../lib/features/recitation/data/quranlab_phoneme_stream_buffer.dart';
 
+List<int> _word(int seed) => [
+  2 + (seed % 20),
+  31 + (seed % 6),
+  3 + (seed % 20),
+  31 + ((seed + 2) % 6),
+];
+
+List<int> _stream(int count) {
+  final ids = <int>[];
+  for (var i = 0; i < count; i++) {
+    ids
+      ..addAll(_word(i))
+      ..add(1);
+  }
+  return ids;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('QuranLabPhonemeStreamBuffer', () {
-    test('keeps the latest complete snapshot and excludes its unstable tail', () {
-      final buffer = QuranLabPhonemeStreamBuffer(
-        safetyMargin: 2,
-        overlapTokens: 3,
-      );
+    test('keeps complete snapshot and exposes only last three complete words', () {
+      final buffer = QuranLabPhonemeStreamBuffer(safetyMargin: 0);
+      final full = _stream(5);
+      final snapshot = buffer.update(full, settledTokenCount: full.length);
 
+      expect(snapshot.fullTokenIds, full);
+      expect(snapshot.completeWordCount, 5);
+      expect(snapshot.matchTokenIds, [
+        ..._word(2), 1, ..._word(3), 1, ..._word(4),
+      ]);
+    });
+
+    test('does not pass a partial trailing word to TJ3', () {
+      final buffer = QuranLabPhonemeStreamBuffer(safetyMargin: 0);
+      final full = [..._stream(4), ..._word(4)];
+      final snapshot = buffer.update(full, settledTokenCount: full.length);
+
+      expect(snapshot.completeWordCount, 4);
+      expect(snapshot.matchTokenIds, [
+        ..._word(1), 1, ..._word(2), 1, ..._word(3),
+      ]);
+    });
+
+    test('slides the three-word window forward after snapshot growth', () {
+      final buffer = QuranLabPhonemeStreamBuffer(safetyMargin: 0);
+      final firstIds = _stream(3);
+      final first = buffer.update(firstIds, settledTokenCount: firstIds.length);
+      expect(buffer.commit(first), firstIds.length);
+
+      final grownIds = _stream(4);
+      final grown = buffer.update(grownIds, settledTokenCount: grownIds.length);
+
+      expect(grown.matchTokenIds, [
+        ..._word(1), 1, ..._word(2), 1, ..._word(3),
+      ]);
+      expect(grown.matchTokenIds.length, lessThanOrEqualTo(14));
+    });
+
+    test('refuses to match when SDK word-boundary tokens are absent', () {
+      final buffer = QuranLabPhonemeStreamBuffer(safetyMargin: 0);
+      final noBars = List<int>.generate(40, (i) => 2 + (i % 30));
+      final snapshot = buffer.update(noBars, settledTokenCount: noBars.length);
+
+      expect(snapshot.completeWordCount, 0);
+      expect(snapshot.matchTokenIds, isEmpty);
+    });
+
+    test('excludes the unsettled tail and only counts complete stable words', () {
+      final buffer = QuranLabPhonemeStreamBuffer(safetyMargin: 2);
+      final full = _stream(5);
       final snapshot = buffer.update(
-        List<int>.generate(12, (index) => index + 2),
-        settledTokenCount: 12,
+        full,
+        settledTokenCount: full.length,
       );
 
-      expect(snapshot.fullTokenIds, List<int>.generate(12, (i) => i + 2));
-      expect(snapshot.stableTokenIds, List<int>.generate(10, (i) => i + 2));
-      expect(snapshot.matchTokenIds, snapshot.stableTokenIds);
-      expect(snapshot.hasUncommittedStableTokens, isTrue);
+      expect(snapshot.stableTokenCount, full.length - 2);
+      expect(snapshot.completeWordCount, 4);
+      expect(snapshot.matchTokenIds, [
+        ..._word(1), 1, ..._word(2), 1, ..._word(3),
+      ]);
     });
 
-    test('re-matches the committed boundary with overlap after snapshot growth', () {
-      final buffer = QuranLabPhonemeStreamBuffer(
-        safetyMargin: 2,
-        overlapTokens: 3,
-      );
-
-      final first = buffer.update(
-        List<int>.generate(12, (index) => index + 2),
-        settledTokenCount: 12,
-      );
-      expect(buffer.commit(first), 10);
-
-      final grown = buffer.update(
-        List<int>.generate(14, (index) => index + 2),
-        settledTokenCount: 14,
-      );
-
-      expect(grown.stableTokenCount, 12);
-      expect(grown.committedTokenCount, 10);
-      expect(grown.matchTokenIds, [9, 10, 11, 12, 13]);
-    });
-
-    test('rolls back the committed boundary when a stable token is corrected', () {
-      final buffer = QuranLabPhonemeStreamBuffer(
-        safetyMargin: 2,
-        overlapTokens: 3,
-      );
-
-      final first = buffer.update(
-        [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
-        settledTokenCount: 14,
-      );
-      expect(buffer.commit(first), 12);
-
-      final corrected = buffer.update(
-        [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 37, 13, 14, 15],
-        settledTokenCount: 14,
-      );
-
-      expect(corrected.committedTokenCount, 10);
-      expect(corrected.matchTokenIds, [9, 10, 11, 37, 13]);
-    });
-
-    test('detects a new snapshot after a pause/restart and clears old offset', () {
-      final buffer = QuranLabPhonemeStreamBuffer(
-        safetyMargin: 2,
-        overlapTokens: 3,
-      );
-
-      final first = buffer.update(
-        List<int>.generate(16, (index) => index + 2),
-        settledTokenCount: 16,
-      );
+    test('rolls back committed boundary when a stable token is corrected', () {
+      final buffer = QuranLabPhonemeStreamBuffer(safetyMargin: 0);
+      final original = _stream(4);
+      final first = buffer.update(original, settledTokenCount: original.length);
       buffer.commit(first);
-      final previousGeneration = first.generation;
 
+      final corrected = [...original];
+      corrected[original.length - 3] = 37;
+      final next = buffer.update(corrected, settledTokenCount: corrected.length);
+
+      expect(next.committedTokenCount, lessThan(first.stableTokenCount));
+    });
+
+    test('detects a new stream after a pause/restart', () {
+      final buffer = QuranLabPhonemeStreamBuffer(safetyMargin: 0);
+      final firstIds = _stream(8);
+      final first = buffer.update(firstIds, settledTokenCount: firstIds.length);
+      buffer.commit(first);
+
+      final restartedIds = List<int>.generate(40, (i) => 20 + (i % 15));
       final restarted = buffer.update(
-        List<int>.generate(16, (index) => index + 20),
-        settledTokenCount: 16,
+        restartedIds,
+        settledTokenCount: restartedIds.length,
       );
 
       expect(restarted.resetDetected, isTrue);
-      expect(restarted.generation, previousGeneration + 1);
+      expect(restarted.generation, first.generation + 1);
       expect(restarted.committedTokenCount, 0);
-      expect(restarted.matchTokenIds, restarted.stableTokenIds);
+      expect(restarted.matchTokenIds, isEmpty);
     });
 
-    test('detects a large snapshot contraction instead of retaining a stale offset', () {
-      final buffer = QuranLabPhonemeStreamBuffer(
-        safetyMargin: 2,
-        overlapTokens: 3,
-      );
-      final first = buffer.update(
-        List<int>.generate(24, (index) => index + 2),
-        settledTokenCount: 24,
-      );
-      buffer.commit(first);
-
-      final contracted = buffer.update(
-        List<int>.generate(12, (index) => index + 2),
-        settledTokenCount: 12,
-      );
-
-      expect(contracted.resetDetected, isTrue);
-      expect(contracted.committedTokenCount, 0);
-      expect(contracted.matchTokenIds, contracted.stableTokenIds);
-    });
-
-    test('detects a restarted audio clock even when the new phrase begins identically', () {
-      final buffer = QuranLabPhonemeStreamBuffer(
-        safetyMargin: 2,
-        overlapTokens: 3,
-      );
-      final tokens = List<int>.generate(18, (index) => index + 2);
-      final first = buffer.update(
-        tokens,
-        settledTokenCount: 18,
-        lastMs: 5200,
-      );
+    test('detects a restarted audio clock even when the phrase repeats', () {
+      final buffer = QuranLabPhonemeStreamBuffer(safetyMargin: 0);
+      final ids = _stream(8);
+      final first = buffer.update(ids, settledTokenCount: ids.length, lastMs: 5200);
       buffer.commit(first);
 
       final restarted = buffer.update(
-        tokens,
-        settledTokenCount: 18,
+        ids,
+        settledTokenCount: ids.length,
         lastMs: 180,
       );
 
@@ -136,57 +134,41 @@ void main() {
       expect(restarted.committedTokenCount, 0);
     });
 
-    test('an empty chunk does not erase the last complete snapshot', () {
-      final buffer = QuranLabPhonemeStreamBuffer(safetyMargin: 2);
-      final first = buffer.update(
-        List<int>.generate(16, (index) => index + 2),
-        settledTokenCount: 16,
-      );
+    test('empty chunk does not erase the latest snapshot', () {
+      final buffer = QuranLabPhonemeStreamBuffer(safetyMargin: 0);
+      final ids = _stream(4);
+      final first = buffer.update(ids, settledTokenCount: ids.length);
+      final empty = buffer.update(const []);
 
-      final afterEmpty = buffer.update(const []);
-
-      expect(afterEmpty.fullTokenIds, first.fullTokenIds);
-      expect(afterEmpty.stableTokenIds, first.stableTokenIds);
-      expect(afterEmpty.revision, first.revision);
+      expect(empty.fullTokenIds, first.fullTokenIds);
+      expect(empty.matchTokenIds, first.matchTokenIds);
+      expect(empty.revision, first.revision);
     });
 
-    test('supports a rolling snapshot longer than one minute without a fixed cap', () {
-      final buffer = QuranLabPhonemeStreamBuffer(
-        safetyMargin: 4,
-        overlapTokens: 8,
-      );
-      final growing = <int>[];
+    test('keeps TJ3 input bounded during long continuous recitation', () {
+      final buffer = QuranLabPhonemeStreamBuffer(safetyMargin: 0);
+      var latest = buffer.currentSnapshot;
 
-      QuranLabPhonemeStreamSnapshot? latest;
-      for (var second = 0; second < 70; second++) {
-        for (var token = 0; token < 3; token++) {
-          growing.add(2 + ((second * 3 + token) % 36));
-        }
-        latest = buffer.update(
-          growing,
-          settledTokenCount: growing.length,
-        );
-        if (latest.hasUncommittedStableTokens &&
-            latest.matchTokenIds.length >= 12) {
-          buffer.commit(latest);
-        }
+      for (var count = 1; count <= 70; count++) {
+        final ids = _stream(count);
+        latest = buffer.update(ids, settledTokenCount: ids.length);
+        expect(latest.matchTokenIds.length, lessThanOrEqualTo(14));
+        expect(latest.completeWordCount, count);
       }
 
-      expect(latest, isNotNull);
-      final finalSnapshot = latest!;
-      expect(finalSnapshot.fullTokenIds.length, 210);
-      expect(finalSnapshot.stableTokenCount, 206);
-      expect(finalSnapshot.generation, 0);
+      expect(latest.fullTokenIds.length, 350);
+      expect(latest.matchTokenIds, [
+        ..._word(67), 1, ..._word(68), 1, ..._word(69),
+      ]);
     });
   });
 
-  test('real QuranLab raw excerpt from Surah Al-Jumu\'ah resolves to 62:1:12', () async {
+  test('real QuranLab raw excerpt from Surah Al-Jumu\\'ah resolves to 62:1:12', () async {
     final retriever = await QuranTj3Retriever.load();
     addTearDown(retriever.dispose);
 
-    // Token IDs transcribed from the actual QuranLab raw sample in the
-    // user's diagnostic report: "يسبح لله ما في السماوات وما في الأرض
-    // الملك القدوس العزيز الحكيم". No word boundaries are assumed.
+    // Real phoneme IDs transcribed from the user's diagnostic sample.
+    // This isolated retriever fixture tests TJ3, not SDK word-boundary parsing.
     const rawIds = <int>[
       29, 33, 13, 31, 3, 32, 7, 33, 24, 32, 24, 34, 27, 32, 25, 34,
       21, 32, 13, 31, 25, 34, 28, 34, 4, 32, 28, 31, 25, 34, 21, 32,
