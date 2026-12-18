@@ -1730,9 +1730,21 @@ class MushafScreenState extends State<MushafScreen> {
           eventWordList,
         );
         final settled = event['settled'];
+        final lastWordTime = eventWordList.isNotEmpty
+            ? eventWordList.last['lastMs']
+            : null;
+        final lastTokenTime = rawTokens is List && rawTokens.isNotEmpty
+            ? (rawTokens.last is Map ? rawTokens.last['lastMs'] : null)
+            : null;
+        final snapshotLastMs = lastWordTime is num
+            ? lastWordTime.toInt()
+            : lastTokenTime is num
+            ? lastTokenTime.toInt()
+            : null;
         phonemeSnapshot = _quranLabPhonemeStreamBuffer.update(
           snapshotIds,
           settledTokenCount: settled is num ? settled.toInt() : null,
+          lastMs: snapshotLastMs,
         );
       }
 
