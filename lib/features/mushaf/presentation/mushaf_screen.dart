@@ -1615,7 +1615,7 @@ class MushafScreenState extends State<MushafScreen> {
         final parsed = ids
             .whereType<num>()
             .map((value) => value.toInt())
-            .where((id) => id > 1)
+            .where((id) => id > 0)
             .toList(growable: false);
         if (parsed.isNotEmpty) return parsed;
       }
@@ -1630,7 +1630,7 @@ class MushafScreenState extends State<MushafScreen> {
           .map((token) => token['id'])
           .whereType<num>()
           .map((value) => value.toInt())
-          .where((id) => id > 1)
+          .where((id) => id > 0)
           .toList(growable: false);
       if (parsed.isNotEmpty) return parsed;
     }
@@ -1640,7 +1640,7 @@ class MushafScreenState extends State<MushafScreen> {
       final ids = word['tokenIds'];
       if (ids is! List) continue;
       for (final value in ids) {
-        if (value is num && value.toInt() > 1) {
+        if (value is num && value.toInt() > 0) {
           flattened.add(value.toInt());
         }
       }
@@ -1760,6 +1760,8 @@ class MushafScreenState extends State<MushafScreen> {
         'snapshot=${phonemeSnapshot?.fullTokenIds.length ?? 0} '
         'stable=${phonemeSnapshot?.stableTokenCount ?? 0} '
         'match=${phonemeSnapshot?.matchTokenIds.length ?? 0} '
+        'completeWords=${phonemeSnapshot?.completeWordCount ?? 0} '
+        'wordBars=${phonemeSnapshot?.stableTokenIds.where((id) => id == 1).length ?? 0} '
         'generation=${phonemeSnapshot?.generation ?? 0} '
         'reset=${phonemeSnapshot?.resetDetected ?? false} '
         'indexes=${eventWordList.map((w) => w['index']).join(',')} '
