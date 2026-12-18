@@ -9,7 +9,6 @@ import '../../recitation/data/quranlab_recitation_service.dart';
 import '../../recitation/data/recitation_monitor.dart';
 import '../../recitation/data/recitation_error_store.dart';
 import '../../recitation/data/quran_phoneme_pipeline_manager.dart';
-import '../../recitation/data/quranlab_phoneme_stream_buffer.dart';
 
 class MushafScreen extends StatefulWidget {
   const MushafScreen({
@@ -57,8 +56,8 @@ class MushafScreenState extends State<MushafScreen> {
   bool _quranLabFinalized = false;
   int _quranLabDiagnosticChunkNumber = 0;
   List<String> _quranLabPreviousWordSignatures = [];
-  final QuranLabPhonemeStreamBuffer _quranLabPhonemeStreamBuffer =
-      QuranLabPhonemeStreamBuffer();
+  // نافذة فونيمية متحركة تجمع الكلمات الجديدة وتزيل تداخل المقاطع.
+  final Map<String, Map> _quranLabPhonemeWindow = <String, Map>{};
   int _recitationGeneration = 0;
 
   // مطابقة TJ3 واحدة في كل مرة، مع حفظ جميع المقاطع حسب وصولها.
@@ -689,7 +688,6 @@ class MushafScreenState extends State<MushafScreen> {
         _manualRecitationStartPending = true;
         _autoAnchorTokens.clear();
         _matchTokens.clear();
-        _quranLabPhonemeStreamBuffer.reset();
         _lastRecognitionWindowText = null;
         _pendingRecitationText = null;
         _searchResults = [];
@@ -1325,32 +1323,21 @@ class MushafScreenState extends State<MushafScreen> {
     _tj3PendingMatches.clear();
   }
 
-  void _enqueueTj3Match(int generation, int traceId) {
+  void _enqueueTj3Match(dynamic pipelineResult, int generation, int traceId) {
+    // تُرسل النافذة المتحركة المجمعة إلى TJ3، ويُسمح بالتأسيس دون مؤشر سابق.
+    final cursorAtArrival = _lastRecitationWordKey;
     if (!mounted ||
         !_acceptQuranLabChunks ||
         generation != _recitationGeneration) {
-      _monitor.finishTrace(
-        traceId,
-        reachedCursor: false,
-        reason: 'تم رفض اللقطة قبل إدخالها لطابور TJ3',
-      );
+      _monitor.finishTrace(traceId, reachedCursor: false, reason: 'تم رفض المقطع قبل إدخاله للطابور');
       return;
     }
-
-    // Coalesce queued snapshots. The buffer retains the latest complete
-    // snapshot, so obsolete intermediate copies add no matching evidence.
-    for (final pending in _tj3PendingMatches) {
-      _monitor.finishTrace(
-        pending.traceId,
-        reachedCursor: false,
-        reason: 'استُبدلت بلقطة فونيمية أحدث قبل المطابقة',
-      );
-    }
-    _tj3PendingMatches.clear();
 
     _tj3PendingMatches.add(
       _PendingTj3Match(
         generation: generation,
+        pipelineResult: pipelineResult,
+        afterWordKey: cursorAtArrival,
         traceId: traceId,
       ),
     );
@@ -1377,31 +1364,15 @@ class MushafScreenState extends State<MushafScreen> {
           continue;
         }
 
-        // Re-read the latest complete snapshot at processing time. It may
-        // have grown or been corrected while a previous TJ3 request was active.
-        final snapshot = _quranLabPhonemeStreamBuffer.currentSnapshot;
-        if (!snapshot.hasUncommittedStableTokens ||
-            snapshot.matchTokenIds.length < 12) {
-          _monitor.finishTrace(
-            pendingEntry.traceId,
-            reachedCursor: false,
-            reason: 'لم تعد اللقطة تحتوي جزءًا مستقراً جديداً كافياً للمطابقة',
-          );
-          continue;
-        }
-
-        final pipelineResult = _phonemePipelineManager.processWordGroups([
-          {
-            'index': snapshot.revision,
-            'tokenIds': snapshot.matchTokenIds,
-          },
-        ]);
+        // Resolve the cursor when this queued chunk is processed, not when
+        // it arrived. Earlier queued chunks may already have advanced it.
+        final cursorAtProcessing =
+            _lastRecitationWordKey ?? pendingEntry.afterWordKey;
         await _matchAndApplyTj3(
-          pipelineResult,
+          pendingEntry.pipelineResult,
           generation,
-          afterWordKey: _lastRecitationWordKey,
+          afterWordKey: cursorAtProcessing,
           traceId: pendingEntry.traceId,
-          snapshot: snapshot,
         );
         _monitor.recordMetric('tj3QueueProcessed', 1);
       }
@@ -1419,7 +1390,6 @@ class MushafScreenState extends State<MushafScreen> {
     int generation, {
     required String? afterWordKey,
     required int traceId,
-    required QuranLabPhonemeStreamSnapshot snapshot,
   }) async {
     try {
       final tj3Watch = _monitor.startStage('tj3_match');
@@ -1583,8 +1553,6 @@ class MushafScreenState extends State<MushafScreen> {
         _pendingRecitationText = null;
       });
       _monitor.recordTraceStage(traceId, stage: 'cursor', status: 'تم تحديث موضع المؤشر', details: result.wordKey);
-      final committedTokens = _quranLabPhonemeStreamBuffer.commit(snapshot);
-      _monitor.recordMaxMetric('phonemeCommittedTokenHighWatermark', committedTokens);
       _monitor.finishTrace(traceId, reachedCursor: true, reason: result.wordKey);
       _monitor.recordPipelineStep(
         stage: 'تطبيق المؤشر الأصفر على كلمة المصحف',
@@ -1601,51 +1569,6 @@ class MushafScreenState extends State<MushafScreen> {
         _addRecitationDiagnostic('تعذر استرجاع الكلمة من مرجع TJ3: $error');
       }
     }
-  }
-
-  List<int> _extractQuranLabSnapshotTokenIds(
-    Map<String, dynamic> event,
-    List<Map> eventWordList,
-  ) {
-    // The SDK currently emits one word record containing the full rolling
-    // phoneme snapshot. Prefer it over word.index, which is not a stream ID.
-    if (eventWordList.length == 1) {
-      final ids = eventWordList.single['tokenIds'];
-      if (ids is List) {
-        final parsed = ids
-            .whereType<num>()
-            .map((value) => value.toInt())
-            .where((id) => id > 0)
-            .toList(growable: false);
-        if (parsed.isNotEmpty) return parsed;
-      }
-    }
-
-    // If the SDK starts emitting multiple word records, use the complete
-    // decoded token list rather than assuming word.index is stream-global.
-    final rawTokens = event['tokens'];
-    if (rawTokens is List) {
-      final parsed = rawTokens
-          .whereType<Map>()
-          .map((token) => token['id'])
-          .whereType<num>()
-          .map((value) => value.toInt())
-          .where((id) => id > 0)
-          .toList(growable: false);
-      if (parsed.isNotEmpty) return parsed;
-    }
-
-    final flattened = <int>[];
-    for (final word in eventWordList) {
-      final ids = word['tokenIds'];
-      if (ids is! List) continue;
-      for (final value in ids) {
-        if (value is num && value.toInt() > 0) {
-          flattened.add(value.toInt());
-        }
-      }
-    }
-    return flattened;
   }
 
   void _handleQuranLabEvent(Map<String, dynamic> event) {
@@ -1706,8 +1629,55 @@ class MushafScreenState extends State<MushafScreen> {
         final value = (word['text'] ?? '').toString().trim();
         return value.isNotEmpty && _isArabicRecitationText(value);
       });
-      final isPhonemeRoute =
-          !_isArabicRecitationText(text) && !hasArabicWordText;
+      var addedPhonemeWords = 0;
+      var updatedPhonemeWords = 0;
+
+      // word.index ثابت للكلمة عبر المقاطع؛ لذلك نحدّث النسخة نفسها
+      // عند ورود تصحيح، ولا نضيفها مرة ثانية عند تداخل المقاطع.
+      if (!_isArabicRecitationText(text) && !hasArabicWordText) {
+        for (final word in eventWordList) {
+          final index = word['index'];
+          final ids = word['tokenIds'];
+          if (index is! num || ids is! List || ids.isEmpty) continue;
+
+          final key = 'index:${index.toInt()}';
+          final signature = '${word['text']}: ${ids.join(',')}';
+          final previous = _quranLabPhonemeWindow[key];
+          final previousIds = previous?['tokenIds'];
+          final previousSignature = previous == null
+              ? null
+              : '${previous['text']}: ${previousIds is List ? previousIds.join(',') : ''}';
+          if (previousSignature == signature) continue;
+
+          _quranLabPhonemeWindow[key] = Map<String, dynamic>.from(word);
+          if (previous == null) {
+            addedPhonemeWords++;
+          } else {
+            updatedPhonemeWords++;
+          }
+        }
+
+        // لا نحتفظ إلا بآخر 8 كلمات؛ النافذة تبقى محدودة وآنية.
+        while (_quranLabPhonemeWindow.length > 8) {
+          _quranLabPhonemeWindow.remove(_quranLabPhonemeWindow.keys.first);
+        }
+      }
+
+      debugPrint(
+        '[QuranLabChunks] '
+        'chunk=$_quranLabDiagnosticChunkNumber '
+        'words=${eventWordList.length} '
+        'settled=${event['settled']} '
+        'final=$isFinalChunk '
+        'repeated=$repeatedCount '
+        'window=${_quranLabPhonemeWindow.length} '
+        'added=$addedPhonemeWords updated=$updatedPhonemeWords '
+        'indexes=${eventWordList.map((w) => w['index']).join(',')} '
+        'times=${eventWordList.map((w) => '${w['firstMs']}-${w['lastMs']}').join(',')}',
+      );
+
+      _quranLabPreviousWordSignatures = currentSignatures;
+
       final rawTokens = event['tokens'];
       var tokens = '';
 
@@ -1723,83 +1693,23 @@ class MushafScreenState extends State<MushafScreen> {
             .join(' ');
       }
 
-      QuranLabPhonemeStreamSnapshot? phonemeSnapshot;
-      if (isPhonemeRoute) {
-        final snapshotIds = _extractQuranLabSnapshotTokenIds(
-          event,
-          eventWordList,
-        );
-        final settled = event['settled'];
-        final lastWordTime = eventWordList.isNotEmpty
-            ? eventWordList.last['lastMs']
-            : null;
-        final lastTokenTime = rawTokens is List && rawTokens.isNotEmpty
-            ? (rawTokens.last is Map ? rawTokens.last['lastMs'] : null)
-            : null;
-        final snapshotLastMs = lastWordTime is num
-            ? lastWordTime.toInt()
-            : lastTokenTime is num
-            ? lastTokenTime.toInt()
-            : null;
-        phonemeSnapshot = _quranLabPhonemeStreamBuffer.update(
-          snapshotIds,
-          settledTokenCount: settled is num ? settled.toInt() : null,
-          lastMs: snapshotLastMs,
-        );
-      }
-
-      _quranLabPreviousWordSignatures = currentSignatures;
-
-      debugPrint(
-        '[QuranLabChunks] '
-        'chunk=$_quranLabDiagnosticChunkNumber '
-        'words=${eventWordList.length} '
-        'settled=${event['settled']} '
-        'final=$isFinalChunk '
-        'repeated=$repeatedCount '
-        'snapshot=${phonemeSnapshot?.fullTokenIds.length ?? 0} '
-        'stable=${phonemeSnapshot?.stableTokenCount ?? 0} '
-        'match=${phonemeSnapshot?.matchTokenIds.length ?? 0} '
-        'completeWords=${phonemeSnapshot?.completeWordCount ?? 0} '
-        'wordBars=${phonemeSnapshot?.stableTokenIds.where((id) => id == 1).length ?? 0} '
-        'generation=${phonemeSnapshot?.generation ?? 0} '
-        'reset=${phonemeSnapshot?.resetDetected ?? false} '
-        'indexes=${eventWordList.map((w) => w['index']).join(',')} '
-        'times=${eventWordList.map((w) => '${w['firstMs']}-${w['lastMs']}').join(',')}',
-      );
-
       final conversionWatch = _monitor.startStage('phoneme_conversion');
-      final conversionWords = isPhonemeRoute && phonemeSnapshot != null
-          ? <Map<String, dynamic>>[
-              {
-                'index': 0,
-                'tokenIds': phonemeSnapshot.stableTokenIds,
-              },
-            ]
+      final phonemeWindowWords = (!_isArabicRecitationText(text) &&
+              !hasArabicWordText)
+          ? (_quranLabPhonemeWindow.values.toList()
+            ..sort((a, b) {
+              final aIndex = (a['index'] as num?)?.toInt() ?? 0;
+              final bIndex = (b['index'] as num?)?.toInt() ?? 0;
+              return aIndex.compareTo(bIndex);
+            }))
           : eventWordList;
       final pipelineResult = _phonemePipelineManager.processWordGroups(
-        conversionWords,
+        phonemeWindowWords,
       );
       _monitor.finishStage('phoneme_conversion', conversionWatch);
-      if (phonemeSnapshot != null) {
-        _monitor.recordMaxMetric(
-          'phonemeSnapshotMaxTokens',
-          phonemeSnapshot.fullTokenIds.length,
-        );
-        _monitor.recordMaxMetric(
-          'phonemeStableMaxTokens',
-          phonemeSnapshot.stableTokenCount,
-        );
-        _monitor.recordMaxMetric(
-          'phonemeUncommittedMaxTokens',
-          phonemeSnapshot.stableTokenCount -
-              phonemeSnapshot.committedTokenCount,
-        );
-        _monitor.recordMetric('phonemeSnapshotUpdates', 1);
-        if (phonemeSnapshot.resetDetected) {
-          _monitor.recordMetric('phonemeSnapshotResets', 1);
-        }
-      }
+      _monitor.recordMetric('phonemeWindowWords', _quranLabPhonemeWindow.length);
+      _monitor.recordMetric('phonemeWindowNewWords', addedPhonemeWords);
+      _monitor.recordMetric('phonemeWindowUpdatedWords', updatedPhonemeWords);
       _monitor.recordPipelineStep(
         stage: 'تحويل tokenIds إلى مجموعات فونيمات',
         file: 'lib/features/recitation/data/quranlab_phoneme_converter.dart',
@@ -1825,45 +1735,42 @@ class MushafScreenState extends State<MushafScreen> {
         'phonemeUnknownTokens',
         phonemeConversion.unknownTokens.length,
       );
-      if (isPhonemeRoute && phonemeSnapshot != null) {
+      if (!_isArabicRecitationText(text) && !hasArabicWordText) {
         final traceId = _monitor.beginTrace(
           source: 'QuranLab chunk #$_quranLabDiagnosticChunkNumber',
         );
         _monitor.recordTraceStage(
           traceId,
           stage: 'QuranLab',
-          status: 'وصلت لقطة الفونيمات الكاملة',
-          details: 'words=${eventWordList.length} tokens=${phonemeSnapshot.fullTokenIds.length}',
+          status: 'وصل المقطع الصوتي',
+          details: 'words=${eventWordList.length} new=$addedPhonemeWords updated=$updatedPhonemeWords',
         );
         _monitor.recordTraceStage(
           traceId,
-          stage: 'phoneme_snapshot',
-          status: 'full=${phonemeSnapshot.fullTokenIds.length} stable=${phonemeSnapshot.stableTokenCount} match=${phonemeSnapshot.matchTokenIds.length}',
-          details: 'revision=${phonemeSnapshot.revision} generation=${phonemeSnapshot.generation} reset=${phonemeSnapshot.resetDetected}',
+          stage: 'phoneme_window',
+          status: 'تجميع ${_quranLabPhonemeWindow.length} كلمات فريدة',
         );
         _monitor.recordTraceStage(
           traceId,
           stage: 'phoneme_conversion',
-          status: pipelineResult.conversion.isComplete
-              ? 'اكتمل تحويل الجزء المستقر'
-              : 'تحويل غير مكتمل',
+          status: pipelineResult.conversion.isComplete ? 'اكتمل التحويل' : 'تحويل غير مكتمل',
           details: pipelineResult.status.toString(),
         );
 
-        if (!phonemeSnapshot.hasUncommittedStableTokens) {
+        if (addedPhonemeWords + updatedPhonemeWords == 0) {
           _monitor.finishTrace(
             traceId,
             reachedCursor: false,
-            reason: 'لا توجد فونيمات مستقرة جديدة؛ احتُفظ باللقطة الكاملة',
+            reason: 'مقطع مكرر؛ لم يضف كلمة فونيمية جديدة',
           );
-        } else if (phonemeSnapshot.matchTokenIds.length < 12) {
+        } else if (_quranLabPhonemeWindow.length < 3) {
           _monitor.finishTrace(
             traceId,
             reachedCursor: false,
-            reason: 'الجزء المستقر أقصر من 12 فونيمًا؛ ننتظر مزيدًا من الصوت',
+            reason: 'تُجمع الكلمات؛ يلزم 3 كلمات على الأقل قبل مطابقة TJ3',
           );
         } else {
-          _enqueueTj3Match(_recitationGeneration, traceId);
+          _enqueueTj3Match(pipelineResult, _recitationGeneration, traceId);
         }
       }
 
@@ -2100,7 +2007,7 @@ class MushafScreenState extends State<MushafScreen> {
         _quranLabFinalized = false;
         _quranLabDiagnosticChunkNumber = 0;
         _quranLabPreviousWordSignatures = [];
-        _quranLabPhonemeStreamBuffer.reset();
+        _quranLabPhonemeWindow.clear();
         _quranLabDraining = false;
         _monitor.startSession();
         _clearTj3PendingMatches('new_session');
@@ -2649,10 +2556,14 @@ class MushafScreenState extends State<MushafScreen> {
 class _PendingTj3Match {
   const _PendingTj3Match({
     required this.generation,
+    required this.pipelineResult,
+    required this.afterWordKey,
     required this.traceId,
   });
 
   final int generation;
+  final dynamic pipelineResult;
+  final String? afterWordKey;
   final int traceId;
 }
 
