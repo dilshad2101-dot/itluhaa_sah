@@ -7,6 +7,7 @@ class QuranLabPhonemeStreamSnapshot {
     required this.matchTokenIds,
     required this.stableTokenCount,
     required this.committedTokenCount,
+    required this.completeWordCount,
     required this.resetDetected,
   });
 
@@ -17,33 +18,31 @@ class QuranLabPhonemeStreamSnapshot {
   final List<int> matchTokenIds;
   final int stableTokenCount;
   final int committedTokenCount;
+  final int completeWordCount;
   final bool resetDetected;
 
   bool get hasUncommittedStableTokens =>
       stableTokenCount > committedTokenCount;
 }
 
-/// Keeps the latest complete QuranLab token snapshot.
-///
-/// The matcher always receives a suffix of the latest stable prefix, never a
-/// token delta between two snapshots. A short overlap is retained after each
-/// successful match so that the next comparison can bridge word boundaries.
+/// Keeps the latest complete QuranLab token snapshot, including word bars.
+/// TJ3 receives only the last three complete, SDK-delimited words.
 class QuranLabPhonemeStreamBuffer {
   QuranLabPhonemeStreamBuffer({
     this.safetyMargin = 4,
-    this.overlapTokens = 8,
     this.minimumRestartEvidence = 12,
     this.restartCommonPrefixRatio = 0.55,
+    this.matchWordCount = 3,
   }) : assert(safetyMargin >= 0),
-       assert(overlapTokens >= 0),
        assert(minimumRestartEvidence >= 1),
        assert(restartCommonPrefixRatio > 0 &&
-           restartCommonPrefixRatio < 1);
+           restartCommonPrefixRatio < 1),
+       assert(matchWordCount >= 1);
 
   final int safetyMargin;
-  final int overlapTokens;
   final int minimumRestartEvidence;
   final double restartCommonPrefixRatio;
+  final int matchWordCount;
 
   List<int> _latestTokenIds = const [];
   int _stableTokenCount = 0;
@@ -70,10 +69,9 @@ class QuranLabPhonemeStreamBuffer {
     int? settledTokenCount,
     int? lastMs,
   }) {
-    // QuranLab blank and word-bar symbols are not phoneme evidence for TJ3.
-    final current = rawTokenIds.where((id) => id > 1).toList(growable: false);
-
-    // Empty/interim events must not erase the last complete snapshot.
+    // Keep word-bar ID 1: it is the only trusted word-boundary evidence.
+    // Drop only blank ID 0. Keep settledTokenCount in the same raw-ID space.
+    final current = rawTokenIds.where((id) => id > 0).toList(growable: false);
     if (current.isEmpty) return currentSnapshot;
 
     final previousStable = _latestTokenIds
@@ -101,8 +99,6 @@ class QuranLabPhonemeStreamBuffer {
         .toList(growable: false);
 
     if (!resetDetected) {
-      // If QuranLab revises an earlier token, roll the committed boundary
-      // back to the common prefix. The next match replays that corrected tail.
       final commonStable = _commonPrefixLength(previousStable, currentStable);
       if (commonStable < _committedTokenCount) {
         _committedTokenCount = commonStable;
@@ -117,9 +113,6 @@ class QuranLabPhonemeStreamBuffer {
   }
 
   /// Commits only the prefix that is still identical in the latest snapshot.
-  ///
-  /// The snapshot may have been revised while TJ3/QVP was being awaited. In
-  /// that case, only its unchanged stable prefix is committed.
   int commit(QuranLabPhonemeStreamSnapshot snapshot) {
     if (snapshot.generation != _generation) return _committedTokenCount;
 
@@ -164,16 +157,41 @@ class QuranLabPhonemeStreamBuffer {
     return index;
   }
 
+  List<List<int>> _completeWords(List<int> stable) {
+    final words = <List<int>>[];
+    var current = <int>[];
+
+    for (final id in stable) {
+      if (id == 1) {
+        if (current.isNotEmpty) {
+          words.add(List<int>.unmodifiable(current));
+          current = <int>[];
+        }
+      } else if (id > 1) {
+        current.add(id);
+      }
+    }
+
+    // An unterminated tail is deliberately excluded: only SDK word bars
+    // prove that a word is complete.
+    return words;
+  }
+
   QuranLabPhonemeStreamSnapshot _buildSnapshot({
     required bool resetDetected,
   }) {
     final stable = _latestTokenIds
         .take(_stableTokenCount)
         .toList(growable: false);
-    final matchStart = _committedTokenCount > overlapTokens
-        ? _committedTokenCount - overlapTokens
-        : 0;
-    final matchIds = stable.skip(matchStart).toList(growable: false);
+    final words = _completeWords(stable);
+    final selectedWords = words.length <= matchWordCount
+        ? words
+        : words.skip(words.length - matchWordCount).toList(growable: false);
+    final matchIds = <int>[];
+    for (final word in selectedWords) {
+      if (matchIds.isNotEmpty) matchIds.add(1);
+      matchIds.addAll(word);
+    }
 
     return QuranLabPhonemeStreamSnapshot(
       revision: _revision,
@@ -183,6 +201,7 @@ class QuranLabPhonemeStreamBuffer {
       matchTokenIds: List.unmodifiable(matchIds),
       stableTokenCount: _stableTokenCount,
       committedTokenCount: _committedTokenCount,
+      completeWordCount: words.length,
       resetDetected: resetDetected,
     );
   }
