@@ -163,7 +163,7 @@ void main() {
     });
   });
 
-  test("real QuranLab raw excerpt from Surah Al-Jumu'ah resolves to 62:1:12", () async {
+  test("real QuranLab raw excerpt from Surah Al-Jumuah resolves to 62:1:12", () async {
     final retriever = await QuranTj3Retriever.load();
     addTearDown(retriever.dispose);
 
