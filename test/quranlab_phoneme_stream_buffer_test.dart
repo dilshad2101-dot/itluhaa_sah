@@ -91,6 +91,51 @@ void main() {
       expect(restarted.matchTokenIds, restarted.stableTokenIds);
     });
 
+    test('detects a large snapshot contraction instead of retaining a stale offset', () {
+      final buffer = QuranLabPhonemeStreamBuffer(
+        safetyMargin: 2,
+        overlapTokens: 3,
+      );
+      final first = buffer.update(
+        List<int>.generate(24, (index) => index + 2),
+        settledTokenCount: 24,
+      );
+      buffer.commit(first);
+
+      final contracted = buffer.update(
+        List<int>.generate(12, (index) => index + 2),
+        settledTokenCount: 12,
+      );
+
+      expect(contracted.resetDetected, isTrue);
+      expect(contracted.committedTokenCount, 0);
+      expect(contracted.matchTokenIds, contracted.stableTokenIds);
+    });
+
+    test('detects a restarted audio clock even when the new phrase begins identically', () {
+      final buffer = QuranLabPhonemeStreamBuffer(
+        safetyMargin: 2,
+        overlapTokens: 3,
+      );
+      final tokens = List<int>.generate(18, (index) => index + 2);
+      final first = buffer.update(
+        tokens,
+        settledTokenCount: 18,
+        lastMs: 5200,
+      );
+      buffer.commit(first);
+
+      final restarted = buffer.update(
+        tokens,
+        settledTokenCount: 18,
+        lastMs: 180,
+      );
+
+      expect(restarted.resetDetected, isTrue);
+      expect(restarted.generation, first.generation + 1);
+      expect(restarted.committedTokenCount, 0);
+    });
+
     test('an empty chunk does not erase the last complete snapshot', () {
       final buffer = QuranLabPhonemeStreamBuffer(safetyMargin: 2);
       final first = buffer.update(
