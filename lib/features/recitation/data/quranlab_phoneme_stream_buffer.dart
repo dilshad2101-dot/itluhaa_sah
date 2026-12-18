@@ -50,6 +50,7 @@ class QuranLabPhonemeStreamBuffer {
   int _committedTokenCount = 0;
   int _revision = 0;
   int _generation = 0;
+  int? _latestEndMs;
 
   QuranLabPhonemeStreamSnapshot get currentSnapshot => _buildSnapshot(
     resetDetected: false,
@@ -61,11 +62,13 @@ class QuranLabPhonemeStreamBuffer {
     _committedTokenCount = 0;
     _revision++;
     _generation++;
+    _latestEndMs = null;
   }
 
   QuranLabPhonemeStreamSnapshot update(
     List<int> rawTokenIds, {
     int? settledTokenCount,
+    int? lastMs,
   }) {
     // QuranLab blank and word-bar symbols are not phoneme evidence for TJ3.
     final current = rawTokenIds.where((id) => id > 1).toList(growable: false);
@@ -76,7 +79,7 @@ class QuranLabPhonemeStreamBuffer {
     final previousStable = _latestTokenIds
         .take(_stableTokenCount)
         .toList(growable: false);
-    final resetDetected = _isNewStream(current);
+    final resetDetected = _isNewStream(current, lastMs: lastMs);
 
     if (resetDetected) {
       _generation++;
@@ -84,6 +87,7 @@ class QuranLabPhonemeStreamBuffer {
     }
 
     _latestTokenIds = List.unmodifiable(current);
+    _latestEndMs = lastMs ?? _latestEndMs;
 
     final reportedStable = settledTokenCount == null
         ? current.length
@@ -127,16 +131,26 @@ class QuranLabPhonemeStreamBuffer {
     return _committedTokenCount;
   }
 
-  bool _isNewStream(List<int> current) {
+  bool _isNewStream(List<int> current, {int? lastMs}) {
     if (_latestTokenIds.length < minimumRestartEvidence ||
         current.length < minimumRestartEvidence) {
       return false;
     }
 
+    final previousEndMs = _latestEndMs;
+    if (lastMs != null &&
+        previousEndMs != null &&
+        lastMs + 500 < previousEndMs) {
+      return true;
+    }
+
+    final common = _commonPrefixLength(_latestTokenIds, current);
+    final significantShrink = current.length + 8 < _latestTokenIds.length;
+    if (significantShrink && common == current.length) return true;
+
     final comparedLength = _latestTokenIds.length < current.length
         ? _latestTokenIds.length
         : current.length;
-    final common = _commonPrefixLength(_latestTokenIds, current);
     final requiredCommon = (comparedLength * restartCommonPrefixRatio).ceil();
     return common < requiredCommon;
   }
