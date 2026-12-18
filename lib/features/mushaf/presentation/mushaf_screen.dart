@@ -1584,7 +1584,7 @@ class MushafScreenState extends State<MushafScreen> {
       });
       _monitor.recordTraceStage(traceId, stage: 'cursor', status: 'تم تحديث موضع المؤشر', details: result.wordKey);
       final committedTokens = _quranLabPhonemeStreamBuffer.commit(snapshot);
-      _monitor.recordMetric('phonemeCommittedTokens', committedTokens);
+      _monitor.recordMaxMetric('phonemeCommittedTokenHighWatermark', committedTokens);
       _monitor.finishTrace(traceId, reachedCursor: true, reason: result.wordKey);
       _monitor.recordPipelineStep(
         stage: 'تطبيق المؤشر الأصفر على كلمة المصحف',
@@ -1780,19 +1780,20 @@ class MushafScreenState extends State<MushafScreen> {
       );
       _monitor.finishStage('phoneme_conversion', conversionWatch);
       if (phonemeSnapshot != null) {
-        _monitor.recordMetric(
-          'phonemeSnapshotTokens',
+        _monitor.recordMaxMetric(
+          'phonemeSnapshotMaxTokens',
           phonemeSnapshot.fullTokenIds.length,
         );
-        _monitor.recordMetric(
-          'phonemeStableTokens',
+        _monitor.recordMaxMetric(
+          'phonemeStableMaxTokens',
           phonemeSnapshot.stableTokenCount,
         );
-        _monitor.recordMetric(
-          'phonemeUncommittedStableTokens',
+        _monitor.recordMaxMetric(
+          'phonemeUncommittedMaxTokens',
           phonemeSnapshot.stableTokenCount -
               phonemeSnapshot.committedTokenCount,
         );
+        _monitor.recordMetric('phonemeSnapshotUpdates', 1);
         if (phonemeSnapshot.resetDetected) {
           _monitor.recordMetric('phonemeSnapshotResets', 1);
         }
