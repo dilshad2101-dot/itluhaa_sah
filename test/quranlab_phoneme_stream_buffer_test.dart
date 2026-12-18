@@ -173,9 +173,10 @@ void main() {
       }
 
       expect(latest, isNotNull);
-      expect(latest!.fullTokenIds.length, 210);
-      expect(latest.stableTokenCount, 206);
-      expect(latest.generation, 0);
+      final finalSnapshot = latest!;
+      expect(finalSnapshot.fullTokenIds.length, 210);
+      expect(finalSnapshot.stableTokenCount, 206);
+      expect(finalSnapshot.generation, 0);
     });
   });
 
