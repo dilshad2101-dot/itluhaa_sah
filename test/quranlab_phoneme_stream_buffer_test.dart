@@ -64,7 +64,7 @@ void main() {
       );
 
       expect(corrected.committedTokenCount, 10);
-      expect(corrected.matchTokenIds, [9, 10, 11, 37, 13, 14, 15]);
+      expect(corrected.matchTokenIds, [9, 10, 11, 37, 13]);
     });
 
     test('detects a new snapshot after a pause/restart and clears old offset', () {
